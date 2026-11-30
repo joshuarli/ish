@@ -103,6 +103,10 @@ Background jobs (`&`), control flow, subshells, brace groups, functions,
 | `copy-scrollback` | Copy session log text to the clipboard through OSC 52 |
 | `ish-dump` | Write the current layout dump |
 
+A directory's age in `l` and `ll` reflects the newest file found beneath it in
+a bounded scan, so a recent edit deep in a tree stays visible on every
+ancestor. Hidden files count toward that age even in `l`.
+
 Some commands must be used as the whole input line, including `alias`, `exit`,
 `fg`, `pk`, `fdu`, `denv`, `z`, `rmrf`, `copy-scrollback`, and `ish-dump`. `cd` and
 `history` can also appear in command lists.

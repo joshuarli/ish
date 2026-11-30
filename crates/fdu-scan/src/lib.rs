@@ -10,6 +10,7 @@ use std::thread::{self, JoinHandle};
 
 pub use fdu_core::{DirectoryToken, EntryBatch, FileIdentity, ModifiedTime, ScanEvent};
 pub use exclusions::ScanExclusions;
+pub use newest::newest_mtime_in_subtree;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 compile_error!("fdu supports Linux and macOS");
@@ -17,6 +18,7 @@ compile_error!("fdu supports Linux and macOS");
 mod fsutil;
 mod exclusions;
 mod indexed;
+mod newest;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

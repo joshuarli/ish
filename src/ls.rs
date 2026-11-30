@@ -9,12 +9,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Native directory listing: `l` hides dotfiles, `ll` shows them.
 /// Each entry is `name size age`; directories and symlinks omit the size.
-/// Directories are blue, links cyan (bold red when broken), executables
-/// bold green. Names keep their type color in a faint form once entries pass
-/// a week old; ages fade through a grey ramp from one day. On a terminal,
-/// names wrap to the available width in at most three lines and then end in
-/// an ellipsis; other output keeps one line per entry. Writes output to
-/// stdout directly. Returns 0 on success, 1 on error.
+/// A directory's age is the newest mtime in its subtree, so a recent edit
+/// deep inside stays visible on every ancestor; hidden entries count even
+/// when they are not displayed. Symlinks are leaves and are not followed, and
+/// the walk is bounded so a broad tree cannot stall the shell. Directories are
+/// blue, links cyan (bold red when broken), executables bold green. Names keep
+/// their type color in a faint form once entries pass a week old; ages fade
+/// through a grey ramp from one day. On a terminal, names wrap to the available
+/// width in at most three lines and then end in an ellipsis; other output keeps
+/// one line per entry. Writes output to stdout directly. Returns 0 on success,
+/// 1 on error.
 pub fn list_dir(path: impl AsRef<std::path::Path>, show_hidden: bool) -> i32 {
     let path = path.as_ref();
     let now = now_secs();
@@ -331,10 +335,10 @@ fn read_entries(
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
-        return Ok(vec![build_entry(&name, Some(p), &top_meta, now)]);
+        return Ok(vec![build_entry(&name, Some(p), &top_meta, top_meta.mtime(), now)]);
     }
 
-    let mut entries = Vec::new();
+    let mut pending: Vec<PendingEntry> = Vec::new();
     for dir_entry in std::fs::read_dir(path)? {
         let dir_entry = dir_entry?;
         let os_name = dir_entry.file_name();
@@ -348,25 +352,67 @@ fn read_entries(
         }
 
         // fstatat on the open dir: same lstat data as symlink_metadata with
-        // no path join and no allocation. Only symlinks pay for the joined
-        // path below, for the target stat and readlink.
+        // no path join and no allocation. Only symlinks and directories pay
+        // for the joined path: links need it for target stat/readlink, and
+        // directories for the subtree scan.
         let lmeta = match dir_entry.metadata() {
             Ok(m) => m,
             Err(_) => continue,
         };
-        let store;
-        let for_link = if lmeta.file_type().is_symlink() {
-            store = dir_entry.path();
-            Some(store.as_path())
+        let is_link = lmeta.file_type().is_symlink();
+        let full_path = if is_link || lmeta.is_dir() {
+            Some(dir_entry.path())
         } else {
             None
         };
-        entries.push(build_entry(&name, for_link, &lmeta, now));
+        let subtree_path = if lmeta.is_dir() && !is_link { full_path.clone() } else { None };
+        pending.push(PendingEntry {
+            name: name.into_owned(),
+            full_path,
+            lmeta,
+            subtree_path,
+        });
+    }
+
+    let subtree_paths: Vec<&std::path::Path> = pending
+        .iter()
+        .filter_map(|e| e.subtree_path.as_deref())
+        .collect();
+    let own_mtimes: Vec<i64> = pending
+        .iter()
+        .filter_map(|e| e.subtree_path.as_ref().map(|_| e.lmeta.mtime()))
+        .collect();
+    let subtree_mtimes = subtree_mtimes(&subtree_paths, &own_mtimes);
+
+    let mut scanned = 0;
+    let mut entries = Vec::with_capacity(pending.len());
+    for pending in pending {
+        let mtime = if pending.subtree_path.is_some() {
+            let mtime = subtree_mtimes[scanned];
+            scanned += 1;
+            mtime
+        } else {
+            pending.lmeta.mtime()
+        };
+        entries.push(build_entry(
+            &pending.name,
+            pending.full_path.as_deref(),
+            &pending.lmeta,
+            mtime,
+            now,
+        ));
     }
 
     entries.sort_by(|a, b| caseless_cmp(&a.display_name, &b.display_name));
 
     Ok(entries)
+}
+
+struct PendingEntry {
+    name: String,
+    full_path: Option<std::path::PathBuf>,
+    lmeta: std::fs::Metadata,
+    subtree_path: Option<std::path::PathBuf>,
 }
 
 /// Case-insensitive ordering without allocating: `str::to_lowercase` is
@@ -379,10 +425,42 @@ fn caseless_cmp(a: &str, b: &str) -> Ordering {
         .cmp(b.chars().flat_map(|c| c.to_lowercase()))
 }
 
+/// Total scan budget for one listing, shared by every directory shown. This
+/// keeps `l` and `ll` fast even when a directory holds large subtrees; a tree
+/// past the budget falls back to the newest time seen so far.
+const MAX_SUBTREE_ENTRIES: usize = 4096;
+const MIN_SUBTREE_ENTRIES: usize = 64;
+
+/// Scans directory subtrees with a fair share of one shared budget, so no
+/// directory is skipped just because an earlier one had a large tree. Errors
+/// fall back to the directory's own mtime.
+fn subtree_mtimes(paths: &[&std::path::Path], own_mtimes: &[i64]) -> Vec<i64> {
+    let mut remaining = MAX_SUBTREE_ENTRIES;
+    paths
+        .iter()
+        .zip(own_mtimes)
+        .enumerate()
+        .map(|(i, (path, own))| {
+            if remaining == 0 {
+                return *own;
+            }
+            let share = (remaining / (paths.len() - i)).max(MIN_SUBTREE_ENTRIES).min(remaining);
+            match fdu_scan::newest_mtime_in_subtree(path, share) {
+                Ok((newest, used)) => {
+                    remaining = remaining.saturating_sub(used);
+                    newest.max(*own)
+                }
+                Err(_) => *own,
+            }
+        })
+        .collect()
+}
+
 fn build_entry(
     name: &str,
     full_path: Option<&std::path::Path>,
     lmeta: &std::fs::Metadata,
+    mtime: i64,
     now: i64,
 ) -> Entry {
     let mode = lmeta.mode();
@@ -427,7 +505,7 @@ fn build_entry(
             ("", "\x1b[2m")
         };
 
-    let diff = age_diff(lmeta.mtime(), now);
+    let diff = age_diff(mtime, now);
 
     Entry {
         size: if lmeta.is_file() {
@@ -535,7 +613,10 @@ fn age_shade(diff: i64) -> &'static str {
 mod tests {
     use super::{age_shade, name_dimmed, read_entries, relative_age};
     use crate::line::str_width;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, SystemTime};
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -548,6 +629,29 @@ mod tests {
             std::fs::write(dir.join(f), "x").unwrap();
         }
         dir
+    }
+
+    fn set_mtime(path: &Path, secs: u64) {
+        std::fs::File::open(path)
+            .unwrap()
+            .set_times(
+                std::fs::FileTimes::new()
+                    .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)),
+            )
+            .unwrap();
+    }
+
+    fn set_link_mtime(path: &Path, secs: u64) {
+        use rustix::fs::{AtFlags, Timestamps, UTIME_OMIT};
+        let omit = rustix::fs::Timespec { tv_sec: 0, tv_nsec: UTIME_OMIT };
+        let modified = rustix::fs::Timespec { tv_sec: secs as i64, tv_nsec: 0 };
+        rustix::fs::utimensat(
+            rustix::fs::CWD,
+            path,
+            &Timestamps { last_access: omit, last_modification: modified },
+            AtFlags::SYMLINK_NOFOLLOW,
+        )
+        .unwrap();
     }
 
     #[test]
@@ -608,6 +712,81 @@ mod tests {
             .unwrap();
         assert!(sub.size.is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn directory_age_reflects_newest_file_in_subtree() {
+        let dir = tempdir(&[]);
+        let a = dir.join("a");
+        let b = a.join("b");
+        let c = b.join("c");
+        std::fs::create_dir_all(&c).unwrap();
+        let file = c.join("file.txt");
+        std::fs::write(&file, "x").unwrap();
+        let now = super::now_secs();
+        let old = (now - 10 * 86400) as u64;
+        for p in [&a, &b, &c] {
+            set_mtime(p, old);
+        }
+        set_mtime(&file, now as u64);
+
+        for (parent, child) in [(&dir, "a/"), (&a, "b/"), (&b, "c/")] {
+            let entries = read_entries(parent, false, now).unwrap();
+            let entry = entries.iter().find(|e| e.display_name == child).unwrap();
+            assert_eq!(entry.age, "0s", "{child} should show the nested edit");
+            assert!(!entry.name_dim, "{child} should stay bright");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hidden_file_updates_directory_age_without_ll() {
+        let dir = tempdir(&[]);
+        let sub = dir.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let hidden = sub.join(".secret");
+        std::fs::write(&hidden, "x").unwrap();
+        let now = super::now_secs();
+        set_mtime(&sub, (now - 10 * 86400) as u64);
+        set_mtime(&hidden, now as u64);
+
+        let entries = read_entries(&dir, false, now).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].age, "0s");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn regular_file_keeps_its_own_age() {
+        let dir = tempdir(&["file.txt"]);
+        let now = super::now_secs();
+        let old = (now - 3 * 86400) as u64;
+        set_mtime(&dir.join("file.txt"), old);
+
+        let entries = read_entries(&dir, false, now).unwrap();
+        assert_eq!(entries[0].age, "3d");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn symlink_targets_do_not_set_directory_age() {
+        let dir = tempdir(&[]);
+        let outside = tempdir(&["fresh.txt"]);
+        let sub = dir.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let link = sub.join("link");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let now = super::now_secs();
+        let old = (now - 10 * 86400) as u64;
+        set_mtime(&sub, old);
+        set_mtime(&outside.join("fresh.txt"), now as u64);
+        set_link_mtime(&link, old);
+
+        let entries = read_entries(&dir, false, now).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].age, "10d");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     #[test]
@@ -806,7 +985,7 @@ mod tests {
         let styles = |name: &str| {
             let p = dir.join(name);
             let m = std::fs::symlink_metadata(&p).unwrap();
-            let entry = super::build_entry(name, Some(&p), &m, now);
+            let entry = super::build_entry(name, Some(&p), &m, m.mtime(), now);
             (entry.color_start, entry.dim_start)
         };
         assert_eq!(styles("plain"), ("", "\x1b[2m"));
