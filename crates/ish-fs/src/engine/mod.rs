@@ -582,10 +582,10 @@ fn retire_displaced_with_publication(invocation: &Invocation<'_>, parent: Borrow
 fn rename_object(invocation: &Invocation<'_>, source: &Root, destination: &Root, action: Action) -> Result<OperandState, Failure> {
     invocation.checkpoint()?;
     let tracked_directory = invocation.prepare_directory_rename(source, destination)?;
-    invocation.fault("rename")?;
     anchored::require_unchanged(source.parent.as_fd(), &source.name, source.observed.unwrap())?;
     match action {
         Action::Replace => {
+            invocation.fault("rename")?;
             let expected = destination.observed.ok_or_else(|| io::Error::other("replacement target is absent"))?;
             invocation.fault("before_replace")?;
             retire_displaced_with_publication(invocation, source.parent.as_fd(), &source.name, expected, None, Some((source, destination))).map_err(|error| {
@@ -594,7 +594,18 @@ fn rename_object(invocation: &Invocation<'_>, source: &Root, destination: &Root,
             })?;
             invocation.fault("after_replace").map_err(|error| Failure { state: OperandState::SourcePartiallyRetired, error })?;
         },
-        Action::Transfer => crate::platform::rename_noreplace(source.parent.as_fd(), &source.name, destination.parent.as_fd(), &destination.name)?,
+        Action::Transfer => {
+            let flagged = invocation.fault("rename").and_then(|()| crate::platform::rename_noreplace(source.parent.as_fd(), &source.name, destination.parent.as_fd(), &destination.name));
+            if let Err(error) = flagged {
+                if !crate::platform::rename_flags_unsupported(&error) { return Err(error.into()); }
+                match roots::observe(destination.parent.as_fd(), &destination.name) {
+                    Ok(_) => return Err(io::Error::new(io::ErrorKind::AlreadyExists, "destination appeared before unflagged rename").into()),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {},
+                    Err(error) => return Err(error.into()),
+                }
+                crate::platform::rename_plain(source.parent.as_fd(), &source.name, destination.parent.as_fd(), &destination.name)?;
+            }
+        },
         _ => return Err(io::Error::other("invalid rename action").into()),
     }
     if tracked_directory { invocation.unverified_directory_rename.store(true, Ordering::Release); }

@@ -451,6 +451,49 @@ fn rename_non_exdev_error_does_not_fallback() {
 }
 
 #[test]
+fn rename_unsupported_flags_falls_back_to_plain_rename() {
+    let fixture = Fixture::new(); fs::write(fixture.0.join("source"), b"source bytes").unwrap();
+    let traced = Arc::new(Mutex::new(Vec::new())); let trace = traced.clone();
+    let (outcome, _) = fixture.run(&fixture.request(), move |point| {
+        trace.lock().unwrap().push(point.to_owned());
+        if point == "rename" { Err(io::Error::from_raw_os_error(libc::ENOTSUP)) } else { Ok(()) }
+    });
+    assert_eq!(outcome.status(), 0);
+    assert_eq!(*traced.lock().unwrap(), ["rename"]);
+    assert!(!fixture.0.join("source").exists());
+    assert_eq!(fs::read(fixture.0.join("destination")).unwrap(), b"source bytes");
+}
+
+#[test]
+fn rename_unsupported_flags_rechecks_late_destination() {
+    let fixture = Fixture::new(); fs::write(fixture.0.join("source"), b"source bytes").unwrap();
+    let destination = fixture.0.join("destination");
+    let late = destination.clone();
+    let (outcome, _) = fixture.run(&fixture.request(), move |point| {
+        if point == "rename" {
+            fs::write(&late, b"late destination").unwrap();
+            return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP));
+        }
+        Ok(())
+    });
+    assert_eq!(outcome.status(), 1);
+    assert_eq!(fs::read(fixture.0.join("source")).unwrap(), b"source bytes");
+    assert_eq!(fs::read(&destination).unwrap(), b"late destination");
+}
+
+#[test]
+fn rename_unsupported_flags_falls_back_for_directory() {
+    let fixture = Fixture::new(); fs::create_dir(fixture.0.join("source")).unwrap();
+    fs::write(fixture.0.join("source/child"), b"child").unwrap();
+    let (outcome, _) = fixture.run(&fixture.request(), |point| {
+        if point == "rename" { Err(io::Error::from_raw_os_error(libc::ENOTSUP)) } else { Ok(()) }
+    });
+    assert_eq!(outcome.status(), 0);
+    assert!(!fixture.0.join("source").exists());
+    assert_eq!(fs::read(fixture.0.join("destination/child")).unwrap(), b"child");
+}
+
+#[test]
 fn destination_sync_completes_before_publication_and_source_retirement() {
     let fixture = Fixture::new(); fs::write(fixture.0.join("source"), b"complete").unwrap();
     let traced = Arc::new(Mutex::new(Vec::new())); let trace = traced.clone();

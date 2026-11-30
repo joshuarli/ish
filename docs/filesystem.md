@@ -189,6 +189,13 @@ applying those flags. A move synchronizes that final metadata before source
 retirement; source flags that prevent removal leave sources retained and report
 the published destination.
 
+When the filesystem rejects flagged no-replace renames (for example exFAT,
+where the macOS no-replace rename returns `ENOTSUP`), ish revalidates that the
+destination is absent and uses a plain rename instead. The rename itself stays
+atomic. A destination created between that recheck and the rename can be
+replaced, so concurrent writers to the same destination name are not protected
+on such filesystems.
+
 A cross-filesystem move copies transferable
 objects and applies required metadata. It synchronizes destination data and
 directory publication before revalidating and retiring transferred source objects.

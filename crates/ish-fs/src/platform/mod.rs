@@ -99,6 +99,22 @@ pub(crate) fn rename_exchange(
     rustix::fs::renameat_with(from_parent, from_name, to_parent, to_name, rustix::fs::RenameFlags::EXCHANGE).map_err(Into::into)
 }
 
+pub(crate) fn rename_plain(
+    from_parent: BorrowedFd<'_>,
+    from_name: &OsStr,
+    to_parent: BorrowedFd<'_>,
+    to_name: &OsStr,
+) -> io::Result<()> {
+    rustix::fs::renameat(from_parent, from_name, to_parent, to_name).map_err(Into::into)
+}
+
+pub(crate) fn rename_flags_unsupported(error: &io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(code) if code == libc::ENOTSUP || code == libc::EOPNOTSUPP || code == libc::ENOSYS
+    )
+}
+
 pub(crate) fn sync_file(fd: BorrowedFd<'_>) -> io::Result<()> {
     #[cfg(target_os = "macos")]
     let result = rustix::fs::fcntl_fullfsync(fd);
