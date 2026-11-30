@@ -18,6 +18,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
+thread_local! {
+    static CONFIRM: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
@@ -32,11 +36,22 @@ impl Fixture {
     fn run(&self, request: &Request, hook: impl Fn(&str) -> io::Result<()> + Send + Sync + 'static) -> (Outcome, Vec<Event>) {
         HOOK.with(|selected| *selected.borrow_mut() = Some(Arc::new(hook)));
         let events = Mutex::new(Vec::new());
-        let outcome = execute(request, &Cancellation::default(), &|event| { events.lock().unwrap().push(event); Ok(()) });
+        let outcome = execute(request, &Cancellation::default(), &|event| {
+            if let Event::Confirm(confirmation) = &event { confirmation.respond(CONFIRM.with(|answer| answer.get())); }
+            events.lock().unwrap().push(event);
+            Ok(())
+        });
         HOOK.with(|selected| *selected.borrow_mut() = None);
         let events = events.into_inner().unwrap();
         for event in &events { if let Event::Diagnostic(diagnostic) = event { eprintln!("{}", diagnostic.message); } }
         (outcome, events)
+    }
+
+    fn run_declined(&self, request: &Request, hook: impl Fn(&str) -> io::Result<()> + Send + Sync + 'static) -> (Outcome, Vec<Event>) {
+        CONFIRM.with(|answer| answer.set(false));
+        let result = self.run(request, hook);
+        CONFIRM.with(|answer| answer.set(true));
+        result
     }
 }
 impl Drop for Fixture { fn drop(&mut self) { fs::remove_dir_all(&self.0).unwrap(); } }
@@ -348,12 +363,72 @@ fn direct_copy_fallback_cleans_partial_file_on_error() {
 }
 
 #[test]
-fn direct_copy_fallback_does_not_apply_to_move() {
+fn direct_copy_fallback_moves_with_confirmation() {
     let fixture = Fixture::new(); fs::write(fixture.0.join("source"), b"source bytes").unwrap();
     let request = fixture.request();
-    let (outcome, _) = fixture.run(&request, move |point| { force_exdev(point)?; force_staging_unsupported(point) });
-    assert_eq!(outcome.status(), 1); assert_eq!(fs::read(fixture.0.join("source")).unwrap(), b"source bytes");
+    let (outcome, events) = fixture.run(&request, move |point| { force_exdev(point)?; force_staging_unsupported(point) });
+    assert_eq!(outcome.status(), 0, "{events:?}");
+    assert!(!fixture.0.join("source").exists());
+    assert_eq!(fs::read(fixture.0.join("destination")).unwrap(), b"source bytes");
+    assert!(events.iter().any(|event| matches!(event, Event::Confirm(confirmation) if confirmation.prompt().contains("lossy move"))), "{events:?}");
+}
+
+#[test]
+fn direct_copy_fallback_move_declined_retains_source() {
+    let fixture = Fixture::new(); fs::write(fixture.0.join("source"), b"source bytes").unwrap();
+    let request = fixture.request();
+    let (outcome, _) = fixture.run_declined(&request, move |point| { force_exdev(point)?; force_staging_unsupported(point) });
+    assert_eq!(outcome.status(), 1);
+    assert_eq!(fs::read(fixture.0.join("source")).unwrap(), b"source bytes");
     assert!(!fixture.0.join("destination").exists());
+}
+
+#[test]
+fn lossy_replace_with_confirmation_replaces_destination() {
+    let fixture = Fixture::new();
+    fs::write(fixture.0.join("source"), b"new").unwrap();
+    fs::write(fixture.0.join("destination"), b"old").unwrap();
+    let mut request = fixture.request();
+    request.options.collision = crate::Collision::Replace;
+    let (outcome, events) = fixture.run(&request, |point| {
+        if point == "rename" { Err(io::Error::from_raw_os_error(libc::ENOTSUP)) } else { Ok(()) }
+    });
+    assert_eq!(outcome.status(), 0, "{events:?}");
+    assert_eq!(fs::read(fixture.0.join("destination")).unwrap(), b"new");
+    assert!(!fixture.0.join("source").exists());
+    assert!(events.iter().any(|event| matches!(event, Event::Confirm(confirmation) if confirmation.prompt().contains("lossy move"))), "{events:?}");
+}
+
+#[test]
+fn lossy_replace_declined_keeps_source_and_destination() {
+    let fixture = Fixture::new();
+    fs::write(fixture.0.join("source"), b"new").unwrap();
+    fs::write(fixture.0.join("destination"), b"old").unwrap();
+    let mut request = fixture.request();
+    request.options.collision = crate::Collision::Replace;
+    let (outcome, _) = fixture.run_declined(&request, |point| {
+        if point == "rename" { Err(io::Error::from_raw_os_error(libc::ENOTSUP)) } else { Ok(()) }
+    });
+    assert_eq!(outcome.status(), 1);
+    assert_eq!(fs::read(fixture.0.join("source")).unwrap(), b"new");
+    assert_eq!(fs::read(fixture.0.join("destination")).unwrap(), b"old");
+}
+
+#[test]
+fn lossy_move_confirmation_is_asked_once() {
+    let fixture = Fixture::new();
+    fs::write(fixture.0.join("a"), b"a").unwrap();
+    fs::write(fixture.0.join("b"), b"b").unwrap();
+    fs::create_dir(fixture.0.join("out")).unwrap();
+    let mut request = fixture.request();
+    request.operands = crate::Operands::Into { directory: "out".into(), first: "a".into(), rest: vec!["b".into()] };
+    let (outcome, events) = fixture.run(&request, move |point| { force_exdev(point)?; force_staging_unsupported(point) });
+    assert_eq!(outcome.status(), 0, "{events:?}");
+    assert!(!fixture.0.join("a").exists() && !fixture.0.join("b").exists());
+    assert_eq!(fs::read(fixture.0.join("out/a")).unwrap(), b"a");
+    assert_eq!(fs::read(fixture.0.join("out/b")).unwrap(), b"b");
+    let prompts = events.iter().filter(|event| matches!(event, Event::Confirm(_))).count();
+    assert_eq!(prompts, 1, "{events:?}");
 }
 
 #[test]

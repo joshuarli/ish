@@ -79,6 +79,11 @@ pub(crate) fn run(
             {
                 retained_operands += 1;
             }
+            if let Event::Confirm(confirmation) = &event {
+                let accepted = foreground.confirm(confirmation.prompt()).unwrap_or(false);
+                confirmation.respond(accepted);
+                return Ok(());
+            }
             render_event(
                 foreground,
                 operation,
@@ -291,6 +296,7 @@ fn render_event(
     event: Event,
 ) -> io::Result<()> {
     match event {
+        Event::Confirm(_) => Ok(()),
         Event::Progress(progress) if !no_progress => foreground.report_progress_line(&format!(
             "{label}: {}/{} files, {} bytes streamed, {} bytes cloned",
             progress.completed_files,

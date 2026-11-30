@@ -62,6 +62,7 @@ struct Invocation<'a> {
     staging_unsupported: Mutex<std::collections::HashSet<u64>>,
     staging_warned: Mutex<bool>,
     direct_warned: Mutex<bool>,
+    lossy_confirmed: Mutex<Option<bool>>,
     #[cfg(test)]
     hook: Option<Hook>,
 }
@@ -97,6 +98,25 @@ impl Invocation<'_> {
             self.cancellation.cancel_for_output();
             self.stopped.store(true, Ordering::Release);
         }
+    }
+
+    fn confirm(&self, prompt: String) -> bool {
+        let confirmation = crate::Confirmation::new(prompt);
+        self.emit(Event::Confirm(confirmation.clone()));
+        confirmation.wait(self.cancellation)
+    }
+
+    fn confirm_lossy(&self, path: &std::path::Path, detail: &str) -> bool {
+        let accepted = {
+            let mut confirmed = self.lossy_confirmed.lock().unwrap();
+            if let Some(accepted) = *confirmed { return accepted; }
+            let prompt = format!("ish: mv: {}: {detail} Continue with a lossy move? [y/N] ", path.to_string_lossy());
+            let accepted = self.confirm(prompt);
+            *confirmed = Some(accepted);
+            accepted
+        };
+        if !accepted { self.stopped.store(true, Ordering::Release); }
+        accepted
     }
 
     fn warn_staging_once(&self, path: std::path::PathBuf, message: String) {
@@ -267,7 +287,7 @@ pub fn execute(request: &Request, cancellation: &Cancellation, sink: &dyn EventS
             *hardlink_members.entry(operand.source_observed.identity).or_insert(0) += 1;
         }
     }
-    let invocation = Invocation { request, cancellation, sink, cwd: cwd.as_fd(), progress: Mutex::new(Progress::default()), hardlinks: Mutex::new(None), self_changes: Mutex::new(None), hardlink_members: Mutex::new(hardlink_members), deferred_flags: Mutex::new(None), active_hardlinks: Mutex::new(std::collections::HashSet::new()), hardlink_ready: Condvar::new(), renamed_trees: Mutex::new(None), track_renamed_trees: request.options.merge || matches!(&request.operands, crate::Operands::Into { rest, .. } if !rest.is_empty()), renamed_tree_cursor: AtomicU64::new(0), copied_hardlinks: AtomicBool::new(false), unverified_directory_rename: AtomicBool::new(false), root_discovery_active: Mutex::new(false), root_discovery_ready: Condvar::new(), stopped: AtomicBool::new(false), jobs, metrics: Mutex::new(crate::Metrics::default()), descriptor_reservation: std::sync::atomic::AtomicUsize::new(0), staging_unsupported: Mutex::new(std::collections::HashSet::new()), staging_warned: Mutex::new(false), direct_warned: Mutex::new(false), #[cfg(test)] hook: HOOK.with(|hook| hook.borrow().clone()) };
+    let invocation = Invocation { request, cancellation, sink, cwd: cwd.as_fd(), progress: Mutex::new(Progress::default()), hardlinks: Mutex::new(None), self_changes: Mutex::new(None), hardlink_members: Mutex::new(hardlink_members), deferred_flags: Mutex::new(None), active_hardlinks: Mutex::new(std::collections::HashSet::new()), hardlink_ready: Condvar::new(), renamed_trees: Mutex::new(None), track_renamed_trees: request.options.merge || matches!(&request.operands, crate::Operands::Into { rest, .. } if !rest.is_empty()), renamed_tree_cursor: AtomicU64::new(0), copied_hardlinks: AtomicBool::new(false), unverified_directory_rename: AtomicBool::new(false), root_discovery_active: Mutex::new(false), root_discovery_ready: Condvar::new(), stopped: AtomicBool::new(false), jobs, metrics: Mutex::new(crate::Metrics::default()), descriptor_reservation: std::sync::atomic::AtomicUsize::new(0), staging_unsupported: Mutex::new(std::collections::HashSet::new()), staging_warned: Mutex::new(false), direct_warned: Mutex::new(false), lossy_confirmed: Mutex::new(None), #[cfg(test)] hook: HOOK.with(|hook| hook.borrow().clone()) };
     let mut outcomes = vec![None; plan.operands.len()];
     let mut ready = vec![false; plan.operands.len()];
     let mut next_outcome = 0;
@@ -441,6 +461,11 @@ fn execute_operand(invocation: &Invocation<'_>, operand: &PlannedOperand, into: 
         match rename_object(invocation, &source, &destination, operand.action) {
             Ok(state) => return Ok(state),
             Err(failure) if failure.error.raw_os_error() == Some(libc::EXDEV) => {},
+            Err(failure) if operand.action == Action::Replace
+                && failure.state == OperandState::FailedBeforePublication
+                && (failure.error.kind() == io::ErrorKind::Unsupported || crate::platform::rename_flags_unsupported(&failure.error)) => {
+                return lossy_replace(invocation, source, destination);
+            },
             Err(failure) => return Err(failure),
         }
     }
@@ -458,6 +483,32 @@ fn execute_operand(invocation: &Invocation<'_>, operand: &PlannedOperand, into: 
             Some(receipt) => retirement::retire(invocation, receipt),
             None => Ok(OperandState::Copied),
         }
+    }
+}
+
+fn lossy_replace(invocation: &Invocation<'_>, source: Root, destination: Root) -> Result<OperandState, Failure> {
+    let fail = |error: io::Error| Failure { state: OperandState::FailedBeforePublication, error };
+    let source_observed = source.observed.ok_or_else(|| fail(io::Error::other("replacement source absent")))?;
+    let destination_observed = destination.observed.ok_or_else(|| fail(io::Error::other("replacement destination absent")))?;
+    if !matches!(source_observed.identity.kind, EntryKind::RegularFile | EntryKind::Symlink)
+        || !matches!(destination_observed.identity.kind, EntryKind::RegularFile | EntryKind::Symlink)
+        || source_observed.links > 1
+    {
+        return Err(fail(io::Error::new(io::ErrorKind::Unsupported, "lossy replacement supports only unlinked files and symlinks")));
+    }
+    anchored::require_unchanged(source.parent.as_fd(), &source.name, invocation.effective(source_observed)?).map_err(fail)?;
+    anchored::require_unchanged(destination.parent.as_fd(), &destination.name, invocation.effective(destination_observed)?).map_err(fail)?;
+    let detail = "replacement cannot use atomic exchange on this filesystem; the old destination may be lost and interruption can leave a partial replacement";
+    if !invocation.confirm_lossy(&destination.path, detail) {
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "lossy replace declined").into());
+    }
+    invocation.fault("before_lossy_replace").map_err(fail)?;
+    fs::unlinkat(&destination.parent, &destination.name, fs::AtFlags::empty()).map_err(|error| fail(error.into()))?;
+    invocation.remember_change(roots::observe_fd(destination.parent.as_fd()).map_err(fail)?)?;
+    let receipt = transfer::whole(invocation, source, &destination, Action::Transfer, false)?;
+    match receipt {
+        Some(receipt) => retirement::retire(invocation, receipt),
+        None => Ok(OperandState::Copied),
     }
 }
 

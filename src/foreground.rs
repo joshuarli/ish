@@ -1,5 +1,6 @@
 use crate::{signal, term};
 use ish_fs::{Cancellation, Event, EventSink, Progress};
+use rustix::fd::BorrowedFd;
 use std::io::{self, IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
@@ -64,7 +65,7 @@ impl ActivityWatchdog {
                     self.note_activity(now);
                 }
             }
-            Event::Operand(_) | Event::Diagnostic(_) => self.note_activity(now),
+            Event::Operand(_) | Event::Diagnostic(_) | Event::Confirm(_) => self.note_activity(now),
         }
     }
 
@@ -131,6 +132,38 @@ impl EventSink for EventQueue {
                 .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "foreground event receiver stopped")),
         }
     }
+}
+
+fn read_confirmation(
+    stdin: BorrowedFd<'_>,
+    cancellation: &Cancellation,
+    mut poll: impl FnMut(),
+) -> io::Result<bool> {
+    let mut input = Vec::new();
+    loop {
+        poll();
+        if cancellation.is_cancelled() { return Ok(false); }
+        let mut polled = rustix::event::PollFd::new(&stdin, rustix::event::PollFlags::IN);
+        let timeout = rustix::event::Timespec { tv_sec: 0, tv_nsec: 50_000_000 };
+        match rustix::event::poll(std::slice::from_mut(&mut polled), Some(&timeout)) {
+            Ok(0) => continue,
+            Ok(_) => {},
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(error) => return Err(error.into()),
+        }
+        let mut byte = [0u8; 1];
+        match rustix::io::read(stdin, &mut byte) {
+            Ok(0) => return Ok(false),
+            Ok(_) if byte[0] == b'\n' => break,
+            Ok(_) => {
+                input.push(byte[0]);
+                if input.len() >= 32 { break; }
+            },
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(input.first().is_some_and(|byte| byte.eq_ignore_ascii_case(&b'y')))
 }
 
 pub struct Foreground {
@@ -274,6 +307,19 @@ impl Foreground {
                 ))
             }
         }
+    }
+
+    pub fn confirm(&mut self, prompt: &str) -> io::Result<bool> {
+        self.clear_progress()?;
+        write!(io::stderr(), "{prompt}")?;
+        io::stderr().flush()?;
+        let cancellation = self.cancellation.clone();
+        let answer = read_confirmation(crate::term::stdin(), &cancellation, || {
+            self.poll();
+            self.check_watchdog();
+        });
+        let _ = writeln!(io::stderr());
+        answer
     }
 
     pub fn run<T, F, H>(&mut self, operation: F, mut handle_event: H) -> io::Result<T>
@@ -545,6 +591,19 @@ fn append_escaped_byte(output: &mut String, byte: u8) {
 mod tests {
     use super::*;
     use ish_fs::{OperandOutcome, OperandState};
+    use std::os::fd::AsFd;
+
+    #[test]
+    fn read_confirmation_accepts_only_yes() {
+        for (input, expected) in [(b"y\n".as_slice(), true), (b"yes\n".as_slice(), true), (b"n\n".as_slice(), false), (b"\n".as_slice(), false), (b"".as_slice(), false)] {
+            let (read_fd, write_fd) = rustix::pipe::pipe().unwrap();
+            rustix::io::write(&write_fd, input).unwrap();
+            drop(write_fd);
+            let answer = read_confirmation(read_fd.as_fd(), &Cancellation::default(), || {}).unwrap();
+            assert_eq!(answer, expected, "input {input:?}");
+        }
+    }
+
     use std::path::PathBuf;
     #[cfg(target_os = "linux")]
     use std::process::Command;

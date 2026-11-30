@@ -23,13 +23,16 @@ pub(super) struct DurableReceipt {
     pub source_parent: OwnedFd,
     pub source_name: OsString,
     pub source_path: PathBuf,
+    pub source_observed: Option<Observation>,
     pub source_directory: Option<OwnedFd>,
     pub records: Mutex<Records>,
     pub directories: Mutex<Records>,
     pub destination_parent: OwnedFd,
     pub destination_name: OsString,
+    pub destination_observed: Option<Observation>,
     pub destination_directory: Option<OwnedFd>,
     pub destinations: Mutex<Records>,
+    pub journaled: bool,
 }
 
 struct Stage<'a> {
@@ -140,19 +143,17 @@ pub(super) fn whole(invocation: &Invocation<'_>, source: Root, destination: &Roo
     let retain_tree_parent = observed.identity.kind == EntryKind::Directory && matches!(source.name.as_bytes(), b"." | b"..");
     invocation.require_descriptors((if observed.identity.kind == EntryKind::Directory { 10 + super::WORKER_DESCRIPTORS * invocation.jobs } else { super::WORKER_DESCRIPTORS + 2 }) + invocation.index_descriptors() + root_discovery_descriptors + usize::from(retain_tree_parent))?;
     invocation.update(|progress| progress.discovered_files += 1);
-    let fallback_eligible = invocation.request.operation == Operation::Copy && action == Action::Transfer && !defer_final_flags && (observed.links <= 1 || observed.identity.kind == EntryKind::Directory);
+    let fallback_eligible = action == Action::Transfer && !defer_final_flags && (observed.links <= 1 || observed.identity.kind == EntryKind::Directory);
     let device = roots::observe_fd(destination.parent.as_fd())?.identity.device;
     if fallback_eligible && invocation.staging_unsupported.lock().unwrap().contains(&device) {
-        invocation.warn_staging_once(destination.path.clone(), "warning: destination staging unsupported; copying directly without journaled staging".to_owned());
-        return direct_whole(invocation, source, destination);
+        return direct_fallback(invocation, source, destination, None);
     }
     let stage_result = invocation.fault("staging_init").and_then(|()| new_stage(invocation, destination, observed));
     let mut stage = match stage_result {
         Ok(stage) => stage,
         Err(error) if fallback_eligible && error.kind() == io::ErrorKind::Unsupported && !error.to_string().contains("restrictive umask") => {
             invocation.staging_unsupported.lock().unwrap().insert(device);
-            invocation.warn_staging_once(destination.path.clone(), format!("warning: destination staging unsupported; copying directly without journaled staging: {error}"));
-            return direct_whole(invocation, source, destination);
+            return direct_fallback(invocation, source, destination, Some(&error));
         },
         Err(error) => return Err(error.into()),
     };
@@ -240,10 +241,23 @@ pub(super) fn whole(invocation: &Invocation<'_>, source: Root, destination: &Roo
     invocation.fault("after_durable").map_err(publication_failure)?;
     let entries = std::mem::replace(stage.entries.get_mut().unwrap(), Records::new(&invocation.request.context.scratch).map_err(publication_failure)?);
     let directories = std::mem::replace(stage.directories.get_mut().unwrap(), Records::new(&invocation.request.context.scratch).map_err(publication_failure)?);
-    Ok(Some(DurableReceipt { source_parent, source_name: source.name.clone(), source_path: source.path.clone(), source_directory, records: Mutex::new(entries), directories: Mutex::new(directories), destination_parent, destination_name: destination.name.clone(), destination_directory, destinations: Mutex::new(destinations) }))
+    Ok(Some(DurableReceipt { source_parent, source_name: source.name.clone(), source_path: source.path.clone(), source_observed: Some(observed), source_directory, records: Mutex::new(entries), directories: Mutex::new(directories), destination_parent, destination_name: destination.name.clone(), destination_observed: destination.observed, destination_directory, destinations: Mutex::new(destinations), journaled: true }))
 }
 
-fn direct_whole(invocation: &Invocation<'_>, source: Root, destination: &Root) -> Result<Option<DurableReceipt>, Failure> {
+fn direct_fallback(invocation: &Invocation<'_>, source: Root, destination: &Root, reason: Option<&io::Error>) -> Result<Option<DurableReceipt>, Failure> {
+    if invocation.request.operation == Operation::Move {
+        let detail = reason.map_or_else(|| "destination cannot support journaled staging".to_owned(), |error| format!("destination cannot support journaled staging: {error}"));
+        if !invocation.confirm_lossy(&destination.path, &detail) {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, "lossy move declined").into());
+        }
+        return direct_whole(invocation, source, destination, true);
+    }
+    let message = reason.map_or_else(|| "warning: destination staging unsupported; copying directly without journaled staging".to_owned(), |error| format!("warning: destination staging unsupported; copying directly without journaled staging: {error}"));
+    invocation.warn_staging_once(destination.path.clone(), message);
+    direct_whole(invocation, source, destination, false)
+}
+
+fn direct_whole(invocation: &Invocation<'_>, source: Root, destination: &Root, retire_source: bool) -> Result<Option<DurableReceipt>, Failure> {
     let observed = source.observed.ok_or_else(|| io::Error::other("source disappeared"))?;
     if observed.identity.kind == EntryKind::Other {
         return Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported source object for transfer").into());
@@ -280,7 +294,23 @@ fn direct_whole(invocation: &Invocation<'_>, source: Root, destination: &Root) -
     if invocation.durable() {
         direct_sync(invocation, &destination.path, destination.parent.as_fd(), true)?;
     }
-    Ok(None)
+    if !retire_source { return Ok(None); }
+    let empty = || -> io::Result<Mutex<Records>> { Ok(Mutex::new(Records::new(&invocation.request.context.scratch)?)) };
+    Ok(Some(DurableReceipt {
+        source_parent: duplicate(source.parent.as_fd())?,
+        source_name: source.name.clone(),
+        source_path: source.path.clone(),
+        source_observed: Some(observed),
+        source_directory: None,
+        records: empty()?,
+        directories: empty()?,
+        destination_parent: duplicate(destination.parent.as_fd())?,
+        destination_name: destination.name.clone(),
+        destination_observed: roots::observe(destination.parent.as_fd(), &destination.name).ok(),
+        destination_directory: None,
+        destinations: empty()?,
+        journaled: false,
+    }))
 }
 
 fn direct_apply_metadata(invocation: &Invocation<'_>, display: &Path, target: MetadataTarget<'_>, observed: Observation) -> io::Result<()> {
@@ -1024,7 +1054,7 @@ pub(super) fn merge(invocation: &Invocation<'_>, source: &Root, destination: &Ro
         invocation.fault("merge_descriptor_budget")?;
         invocation.require_descriptors(24)?;
         invocation.fault("merge_descriptor_duplication")?;
-        let receipt = DurableReceipt { source_parent: duplicate(source.parent.as_fd())?, source_name: source.name.clone(), source_path: source.path.clone(), source_directory: Some(source_directory), records: transferable, directories, destination_parent: duplicate(destination.parent.as_fd())?, destination_name: destination.name.clone(), destination_directory: Some(destination_directory), destinations: Mutex::new(destinations) };
+        let receipt = DurableReceipt { source_parent: duplicate(source.parent.as_fd())?, source_name: source.name.clone(), source_path: source.path.clone(), source_observed: Some(source.observed.unwrap()), source_directory: Some(source_directory), records: transferable, directories, destination_parent: duplicate(destination.parent.as_fd())?, destination_name: destination.name.clone(), destination_observed: destination.observed, destination_directory: Some(destination_directory), destinations: Mutex::new(destinations), journaled: true };
         invocation.fault("merge_retirement")?;
         super::retirement::retire(invocation, receipt)
     })();

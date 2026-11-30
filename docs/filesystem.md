@@ -219,17 +219,24 @@ staging and reports a warning. The destination is written in place, so an
 interruption, error, or cancellation may leave a partial destination; only
 the top-level file is removed on failure, while a partial directory tree
 remains for inspection. Metadata and synchronization are best-effort and
-emit warnings when the filesystem cannot represent them; hardlink groups and
-explicit replacements still require journaled staging. `mv`, `--merge`, and
-`--replace` still require journaled staging. A restrictive umask remains a
+emit warnings when the filesystem cannot represent them. `--merge` and
+hardlink groups still require journaled staging. For `mv`, ish asks for a
+y/n confirmation before a lossy move when staging or journaled source
+retirement is unavailable, or when an existing destination cannot be replaced
+atomically. The question is asked once per command; answering no leaves the
+source and destination intact. A confirmed lossy move copies in place,
+applies metadata best-effort, then removes the source without a journal. A
+confirmed lossy replace supports only unlinked files and symlinks; replacing
+a directory still requires atomic exchange. A restrictive umask remains a
 hard failure and never falls back.
 
 Cross-filesystem moves preserve source ownership when the destination permits
 it. If a move cannot reproduce meaningful ownership, ACL, extended attribute,
 resource fork, timestamp, permission, or flag semantics, ish reports a failure
-and retains the source. Hardlinks outside the transferred source set cannot
-stay linked across filesystems. Filesystem timestamp precision may round
-values.
+and retains the source unless the lossy move was confirmed. A confirmed lossy
+move does not preserve metadata the destination cannot represent. Hardlinks
+outside the transferred source set cannot stay linked across filesystems.
+Filesystem timestamp precision may round values.
 
 Move receipts retain the version observed after a successful transfer and
 required metadata application. Publication and merge aggregation validate that
@@ -410,7 +417,9 @@ cancellation leaves only remaining entries, and the next operation needs no
 recovery or rescan for journal state. A restrictive umask remains a hard
 failure and never falls back. `mv` still
 validates source versions and durable destination receipts before retiring a
-source. SIGKILL tests cover process interruption; they do not establish power
+source. A confirmed lossy `mv` has no journaled recovery: interruption can
+leave a partial destination or a retained source, and a lossy replace can
+leave the old destination gone. SIGKILL tests cover process interruption; they do not establish power
 loss durability or storage-device behavior. ARM64 Linux acceptance and the
 remaining macOS limits are recorded in [filesystem testing](filesystem-testing.md).
 Native `rsync` removes entries directly and has no journaled recovery.

@@ -151,8 +151,10 @@ directory. Use an explicit path such as `/bin/cp`, `/bin/mv`, or
 `/usr/bin/rsync` to run an external utility.
 
 Interrupted file operations may leave recoverable state on filesystems that
-support it. See [File operation reference](docs/filesystem.md) for collision
-options, recovery, and platform-specific behavior.
+support it. ish asks for a y/n confirmation before a lossy `mv` when a
+filesystem cannot support journaled staging or atomic replacement. See
+[File operation reference](docs/filesystem.md) for collision options,
+recovery, and platform-specific behavior.
 
 Native `rsync` currently has destructive overlap and destination-symlink
 defects, including deletion outside the destination with `--delete`.

@@ -13,8 +13,19 @@ use crate::roots::{self, EntryKind};
 use crate::{OperandState};
 
 pub(super) fn retire(invocation: &Invocation<'_>, receipt: DurableReceipt) -> Result<OperandState, Failure> {
+    if !receipt.journaled { return retire_direct(invocation, receipt); }
     let _span = super::Span::new(invocation, super::SpanKind::Retirement);
-    let session = Session::start(receipt.source_parent.as_fd()).map_err(|error| Failure { state: OperandState::DestinationPublishedSourceRetained, error })?;
+    let session = match Session::start(receipt.source_parent.as_fd()) {
+        Ok(session) => session,
+        Err(error) if error.kind() == io::ErrorKind::Unsupported && !error.to_string().contains("restrictive umask") => {
+            let detail = "source filesystem cannot support journaled retirement; interruption can leave the source";
+            if !invocation.confirm_lossy(&receipt.source_path, detail) {
+                return Err(Failure { state: OperandState::DestinationPublishedSourceRetained, error: io::Error::other("lossy move declined") });
+            }
+            return retire_direct(invocation, receipt);
+        },
+        Err(error) => return Err(Failure { state: OperandState::DestinationPublishedSourceRetained, error }),
+    };
     let result = retire_with_session(invocation, &receipt, &session);
     match (result, session.finish()) {
         (Ok(state), Ok(())) => Ok(state),
@@ -22,6 +33,27 @@ pub(super) fn retire(invocation: &Invocation<'_>, receipt: DurableReceipt) -> Re
         (Err(failure), Ok(())) => Err(failure),
         (Err(mut failure), Err(cleanup)) => { failure.error = io::Error::new(failure.error.kind(), format!("{}; journal cleanup failed: {cleanup}", failure.error)); Err(failure) },
     }
+}
+
+fn retire_direct(invocation: &Invocation<'_>, receipt: DurableReceipt) -> Result<OperandState, Failure> {
+    let fail = |error: io::Error| Failure { state: OperandState::DestinationPublishedSourceRetained, error };
+    invocation.checkpoint().map_err(fail)?;
+    invocation.fault("before_direct_retire").map_err(fail)?;
+    let expected = receipt.source_observed.ok_or_else(|| fail(io::Error::other("direct move source observation missing")))?;
+    anchored::require_unchanged(receipt.source_parent.as_fd(), &receipt.source_name, invocation.effective(expected)?).map_err(fail)?;
+    if let Some(destination) = receipt.destination_observed {
+        let actual = roots::observe(receipt.destination_parent.as_fd(), &receipt.destination_name).map_err(fail)?;
+        if actual.identity != destination.identity || actual.size != destination.size || actual.mtime != destination.mtime {
+            return Err(fail(io::Error::other("published destination changed before direct source removal")));
+        }
+    }
+    let flags = if expected.identity.kind == EntryKind::Directory { fs::AtFlags::REMOVEDIR } else { fs::AtFlags::empty() };
+    fs::unlinkat(&receipt.source_parent, &receipt.source_name, flags).map_err(|error| fail(error.into()))?;
+    invocation.fault("after_direct_retire").map_err(|error| Failure { state: OperandState::SourcePartiallyRetired, error })?;
+    invocation.sync_directory(receipt.source_parent.as_fd()).map_err(|error| Failure { state: OperandState::SourceRemovedSyncFailed, error })?;
+    let parent = roots::observe_fd(receipt.source_parent.as_fd()).map_err(|error| Failure { state: OperandState::SourceRemovedSyncFailed, error })?;
+    invocation.remember_change(parent)?;
+    Ok(OperandState::Moved)
 }
 
 fn retire_with_session(invocation: &Invocation<'_>, receipt: &DurableReceipt, session: &Session) -> Result<OperandState, Failure> {

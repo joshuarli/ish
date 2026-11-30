@@ -351,6 +351,7 @@ mod tests {
                 staging_unsupported: Mutex::new(std::collections::HashSet::new()),
                 staging_warned: Mutex::new(false),
                 direct_warned: Mutex::new(false),
+                lossy_confirmed: Mutex::new(None),
                 hook: None,
             };
             let source = Root::establish(invocation.cwd, Path::new("source"), roots::Requirement::Existing).expect("establish source root");

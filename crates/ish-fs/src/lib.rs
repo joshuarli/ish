@@ -5,8 +5,9 @@ compile_error!("ish-fs supports Linux and macOS");
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::Duration;
 
 mod engine;
 pub use engine::execute;
@@ -194,10 +195,44 @@ pub struct Diagnostic {
 }
 
 #[derive(Clone, Debug)]
+pub struct Confirmation {
+    prompt: String,
+    answer: Arc<(Mutex<Option<bool>>, Condvar)>,
+}
+
+impl Confirmation {
+    pub fn new(prompt: impl Into<String>) -> Self {
+        Self { prompt: prompt.into(), answer: Arc::new((Mutex::new(None), Condvar::new())) }
+    }
+
+    pub fn prompt(&self) -> &str {
+        &self.prompt
+    }
+
+    pub fn respond(&self, accepted: bool) {
+        let (lock, ready) = &*self.answer;
+        let mut answer = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        *answer = Some(accepted);
+        ready.notify_all();
+    }
+
+    fn wait(&self, cancellation: &Cancellation) -> bool {
+        let (lock, ready) = &*self.answer;
+        let mut answer = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        while answer.is_none() && !cancellation.is_cancelled() {
+            let (next, _) = ready.wait_timeout(answer, Duration::from_millis(50)).unwrap_or_else(|poisoned| poisoned.into_inner());
+            answer = next;
+        }
+        answer.unwrap_or(false)
+    }
+}
+
+#[derive(Clone, Debug)]
 pub enum Event {
     Progress(Progress),
     Operand(OperandOutcome),
     Diagnostic(Diagnostic),
+    Confirm(Confirmation),
 }
 
 pub trait EventSink: Sync {
