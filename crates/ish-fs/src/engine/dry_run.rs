@@ -146,7 +146,7 @@ fn reopen(source: &OwnedFd, destination: Option<&OwnedFd>, frames: &[Frame]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::{Invocation, records::IndexedRecords};
+    use crate::engine::{Invocation, LossyConsent, records::IndexedRecords};
     use crate::{Cancellation, Completion, Context, Event, Metrics, OperandState, Options, Operands, Progress, Request};
     use rustc_hash::FxHashMap;
     use rustix::fs::OFlags;
@@ -351,7 +351,7 @@ mod tests {
                 staging_unsupported: Mutex::new(std::collections::HashSet::new()),
                 staging_warned: Mutex::new(false),
                 direct_warned: Mutex::new(false),
-                lossy_confirmed: Mutex::new(None),
+                lossy_consent: LossyConsent::new(),
                 hook: None,
             };
             let source = Root::establish(invocation.cwd, Path::new("source"), roots::Requirement::Existing).expect("establish source root");

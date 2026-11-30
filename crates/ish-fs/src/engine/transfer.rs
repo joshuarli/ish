@@ -35,6 +35,11 @@ pub(super) struct DurableReceipt {
     pub journaled: bool,
 }
 
+enum DirectSource {
+    Retain,
+    Remove,
+}
+
 struct Stage<'a> {
     session: fdu_posix::quarantine::Session,
     registration: Option<OsString>,
@@ -250,14 +255,14 @@ fn direct_fallback(invocation: &Invocation<'_>, source: Root, destination: &Root
         if !invocation.confirm_lossy(&destination.path, &detail) {
             return Err(io::Error::new(io::ErrorKind::Unsupported, "lossy move declined").into());
         }
-        return direct_whole(invocation, source, destination, true);
+        return direct_whole(invocation, source, destination, DirectSource::Remove);
     }
     let message = reason.map_or_else(|| "warning: destination staging unsupported; copying directly without journaled staging".to_owned(), |error| format!("warning: destination staging unsupported; copying directly without journaled staging: {error}"));
     invocation.warn_staging_once(destination.path.clone(), message);
-    direct_whole(invocation, source, destination, false)
+    direct_whole(invocation, source, destination, DirectSource::Retain)
 }
 
-fn direct_whole(invocation: &Invocation<'_>, source: Root, destination: &Root, retire_source: bool) -> Result<Option<DurableReceipt>, Failure> {
+fn direct_whole(invocation: &Invocation<'_>, source: Root, destination: &Root, source_disposition: DirectSource) -> Result<Option<DurableReceipt>, Failure> {
     let observed = source.observed.ok_or_else(|| io::Error::other("source disappeared"))?;
     if observed.identity.kind == EntryKind::Other {
         return Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported source object for transfer").into());
@@ -294,7 +299,7 @@ fn direct_whole(invocation: &Invocation<'_>, source: Root, destination: &Root, r
     if invocation.durable() {
         direct_sync(invocation, &destination.path, destination.parent.as_fd(), true)?;
     }
-    if !retire_source { return Ok(None); }
+    if matches!(source_disposition, DirectSource::Retain) { return Ok(None); }
     let empty = || -> io::Result<Mutex<Records>> { Ok(Mutex::new(Records::new(&invocation.request.context.scratch)?)) };
     Ok(Some(DurableReceipt {
         source_parent: duplicate(source.parent.as_fd())?,

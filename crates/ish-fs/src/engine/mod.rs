@@ -62,9 +62,27 @@ struct Invocation<'a> {
     staging_unsupported: Mutex<std::collections::HashSet<u64>>,
     staging_warned: Mutex<bool>,
     direct_warned: Mutex<bool>,
-    lossy_confirmed: Mutex<Option<bool>>,
+    lossy_consent: LossyConsent,
     #[cfg(test)]
     hook: Option<Hook>,
+}
+
+#[derive(Clone, Copy)]
+enum ConsentState {
+    Unasked,
+    Asking,
+    Answered(bool),
+}
+
+struct LossyConsent {
+    state: Mutex<ConsentState>,
+    ready: Condvar,
+}
+
+impl LossyConsent {
+    fn new() -> Self {
+        Self { state: Mutex::new(ConsentState::Unasked), ready: Condvar::new() }
+    }
 }
 
 impl Invocation<'_> {
@@ -107,14 +125,34 @@ impl Invocation<'_> {
     }
 
     fn confirm_lossy(&self, path: &std::path::Path, detail: &str) -> bool {
-        let accepted = {
-            let mut confirmed = self.lossy_confirmed.lock().unwrap();
-            if let Some(accepted) = *confirmed { return accepted; }
-            let prompt = format!("ish: mv: {}: {detail} Continue with a lossy move? [y/N] ", path.to_string_lossy());
-            let accepted = self.confirm(prompt);
-            *confirmed = Some(accepted);
-            accepted
-        };
+        let state = &self.lossy_consent.state;
+        let ready = &self.lossy_consent.ready;
+        let mut current = state.lock().unwrap();
+        loop {
+            match *current {
+                ConsentState::Answered(accepted) => {
+                    drop(current);
+                    if !accepted { self.stopped.store(true, Ordering::Release); }
+                    return accepted;
+                },
+                ConsentState::Asking => {
+                    let (next, _) = ready.wait_timeout(current, std::time::Duration::from_millis(50)).unwrap();
+                    current = next;
+                    if self.cancellation.is_cancelled() { return false; }
+                },
+                ConsentState::Unasked => {
+                    *current = ConsentState::Asking;
+                    break;
+                },
+            }
+        }
+        drop(current);
+        let prompt = format!("ish: mv: {}: {detail} Continue with a lossy move? [y/N] ", path.to_string_lossy());
+        let accepted = self.confirm(prompt);
+        let mut current = state.lock().unwrap();
+        *current = ConsentState::Answered(accepted);
+        ready.notify_all();
+        drop(current);
         if !accepted { self.stopped.store(true, Ordering::Release); }
         accepted
     }
@@ -287,7 +325,7 @@ pub fn execute(request: &Request, cancellation: &Cancellation, sink: &dyn EventS
             *hardlink_members.entry(operand.source_observed.identity).or_insert(0) += 1;
         }
     }
-    let invocation = Invocation { request, cancellation, sink, cwd: cwd.as_fd(), progress: Mutex::new(Progress::default()), hardlinks: Mutex::new(None), self_changes: Mutex::new(None), hardlink_members: Mutex::new(hardlink_members), deferred_flags: Mutex::new(None), active_hardlinks: Mutex::new(std::collections::HashSet::new()), hardlink_ready: Condvar::new(), renamed_trees: Mutex::new(None), track_renamed_trees: request.options.merge || matches!(&request.operands, crate::Operands::Into { rest, .. } if !rest.is_empty()), renamed_tree_cursor: AtomicU64::new(0), copied_hardlinks: AtomicBool::new(false), unverified_directory_rename: AtomicBool::new(false), root_discovery_active: Mutex::new(false), root_discovery_ready: Condvar::new(), stopped: AtomicBool::new(false), jobs, metrics: Mutex::new(crate::Metrics::default()), descriptor_reservation: std::sync::atomic::AtomicUsize::new(0), staging_unsupported: Mutex::new(std::collections::HashSet::new()), staging_warned: Mutex::new(false), direct_warned: Mutex::new(false), lossy_confirmed: Mutex::new(None), #[cfg(test)] hook: HOOK.with(|hook| hook.borrow().clone()) };
+    let invocation = Invocation { request, cancellation, sink, cwd: cwd.as_fd(), progress: Mutex::new(Progress::default()), hardlinks: Mutex::new(None), self_changes: Mutex::new(None), hardlink_members: Mutex::new(hardlink_members), deferred_flags: Mutex::new(None), active_hardlinks: Mutex::new(std::collections::HashSet::new()), hardlink_ready: Condvar::new(), renamed_trees: Mutex::new(None), track_renamed_trees: request.options.merge || matches!(&request.operands, crate::Operands::Into { rest, .. } if !rest.is_empty()), renamed_tree_cursor: AtomicU64::new(0), copied_hardlinks: AtomicBool::new(false), unverified_directory_rename: AtomicBool::new(false), root_discovery_active: Mutex::new(false), root_discovery_ready: Condvar::new(), stopped: AtomicBool::new(false), jobs, metrics: Mutex::new(crate::Metrics::default()), descriptor_reservation: std::sync::atomic::AtomicUsize::new(0), staging_unsupported: Mutex::new(std::collections::HashSet::new()), staging_warned: Mutex::new(false), direct_warned: Mutex::new(false), lossy_consent: LossyConsent::new(), #[cfg(test)] hook: HOOK.with(|hook| hook.borrow().clone()) };
     let mut outcomes = vec![None; plan.operands.len()];
     let mut ready = vec![false; plan.operands.len()];
     let mut next_outcome = 0;

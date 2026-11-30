@@ -211,16 +211,16 @@ impl Confirmation {
 
     pub fn respond(&self, accepted: bool) {
         let (lock, ready) = &*self.answer;
-        let mut answer = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut answer = lock.lock().unwrap();
         *answer = Some(accepted);
         ready.notify_all();
     }
 
     fn wait(&self, cancellation: &Cancellation) -> bool {
         let (lock, ready) = &*self.answer;
-        let mut answer = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut answer = lock.lock().unwrap();
         while answer.is_none() && !cancellation.is_cancelled() {
-            let (next, _) = ready.wait_timeout(answer, Duration::from_millis(50)).unwrap_or_else(|poisoned| poisoned.into_inner());
+            let (next, _) = ready.wait_timeout(answer, Duration::from_millis(50)).unwrap();
             answer = next;
         }
         answer.unwrap_or(false)
