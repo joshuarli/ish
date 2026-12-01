@@ -37,6 +37,10 @@ pub fn newest_mtime_in_subtree(path: &Path, entry_budget: usize) -> io::Result<(
                 if visited >= entry_budget {
                     return Ok(());
                 }
+                let name = entry.name();
+                if name == c"." || name == c".." {
+                    continue;
+                }
                 visited += 1;
 
                 let (modified, kind) = match entry.bulk() {
