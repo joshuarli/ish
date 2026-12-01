@@ -49,6 +49,22 @@ fn newest_mtime_reaches_files_deep_in_the_tree() {
 }
 
 #[test]
+fn dot_entries_do_not_escape_the_root() {
+    let parent = tempdir();
+    let root = parent.join("root");
+    fs::create_dir(&root).unwrap();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let old = now - 10 * 86400;
+    set_mtime(&root, old);
+    set_mtime(&parent, now);
+
+    let (newest, used) = newest_mtime_in_subtree(&root, 128).unwrap();
+    assert_eq!(newest, old as i64);
+    assert_eq!(used, 0);
+    let _ = fs::remove_dir_all(&parent);
+}
+
+#[test]
 fn budget_bounds_the_scan() {
     let root = tempdir();
     for i in 0..64 {
