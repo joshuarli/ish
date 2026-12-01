@@ -9,6 +9,9 @@ cargo = $(if $(findstring -linux-musl,$(TARGET)),,$(if $(filter release-static t
 
 RUSTYBENCH_DEFAULT := $(CURDIR)/.work/tools/bin/rustybench
 RUSTYBENCH ?= "$(RUSTYBENCH_DEFAULT)"
+KACHE_BIN_DIR ?=
+KACHE_CACHE_DIR ?=
+KACHE_DOCKER_ARGS := $(if $(KACHE_BIN_DIR),-v "$(KACHE_BIN_DIR)/kache:/usr/local/bin/kache:ro" -v "$(KACHE_BIN_DIR)/kache-engine:/usr/local/bin/kache-engine:ro" -e RUSTC_WRAPPER=kache -e KACHE_BUILD_SCRIPT_CACHE=0) $(if $(KACHE_CACHE_DIR),-v "$(KACHE_CACHE_DIR):/kache" -e KACHE_CACHE_DIR=/kache --tmpfs /kache-runtime -e KACHE_RUNTIME_DIR=/kache-runtime)
 
 .PHONY: build test test-epsh conformance verify verify-mutations verify-refinement check test-ci release verify-release bench bench-fs bench-syscalls rustybench install install-login-shell lint fix test-release
 
@@ -59,7 +62,7 @@ test-release:
 
 # CI's Linux jobs: lint and test inside the locally built ish-builder image.
 test-ci:
-	docker run --rm --init --platform "$(PLATFORM)" -e CI -v "$(CURDIR):/ish" -w /ish ish-builder:$(TARGET) \
+	docker run --rm --init --platform "$(PLATFORM)" $(KACHE_DOCKER_ARGS) -e CI -v "$(CURDIR):/ish" -w /ish ish-builder:$(TARGET) \
 	  sh -ec 'rustup component add clippy && MUSL_TARGET=$(TARGET) MUSL_BUILD_MODE=test musl-cargo clippy --workspace --all-targets -- -D warnings && make test TARGET=$(TARGET)'
 
 release:
