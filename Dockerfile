@@ -1,24 +1,20 @@
-# Toolchain bump: edit rust-toolchain.toml only; this image reads the channel
-# from it. Bump LLVM_* and RUSTUP_VERSION (plus its checksums) separately.
-FROM alpine:3.24.2@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
-COPY --from=oci.17166969.xyz/owned-tools@sha256:aaec19e7a44cbc53b40db2d22093600ee888689b89be94da90e5398ed02f1883 /opt/laputa /opt/laputa
-ENV PATH=$PATH:/opt/laputa/bin
+FROM ghcr.io/joshuarli/musl-toolchain@sha256:f088acc11e8573ebee6a0b15c151c1f172ad5dfe902eea0d821830048035b8dd AS rust
+FROM oci.17166969.xyz/fleet/alpine@sha256:18e8d8bac0133eb0e38c6c29bf0ec278fab454b3af55de7326ef5b7afbddb793
+COPY --from=oci.17166969.xyz/owned-tools@sha256:be78618c72ffc8bba93ab4cab1ed965372d6a58050f749af1258f486513c2021 /opt/laputa /opt/laputa
+ENV PATH=/opt/laputa/cpython/bin:$PATH:/opt/laputa/bin
 # The PTY tests run git with PATH=/usr/bin:/bin, where Alpine's git package lived.
 RUN ln -s /opt/laputa/bin/git /usr/bin/git
 
 ARG TARGETARCH
 ARG LLVM_VERSION=23.1.5
 ARG LLVM_RELEASE_SHA=c4f9b08
-ARG RUSTUP_VERSION=1.29.1
-ARG RUSTUP_X86_64_SHA256=331228566cc931f32cd684f9bebc5956a5e5d7394c8d5de595f196a658ab98e6
-ARG RUSTUP_AARCH64_SHA256=1ddf36182ac5d1782dbeefcb9bea7f5f9412d88f4a0d5047b1564a223624e8c6
 
 RUN apk add --no-cache \
     binutils=2.45.1-r1 \
     bash=5.3.9-r1 \
     file=5.47-r2 \
     make=4.4.1-r4 \
-    python3=3.14.10-r2 \
+    aws-lc=5.0.0-r3 \
     strace=6.19-r1 \
     musl-dev=1.2.6-r3 \
     libgcc=15.2.0-r5 \
@@ -52,17 +48,8 @@ RUN for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do \
         done; \
     done
 
-RUN case "$TARGETARCH" in \
-        amd64) arch=x86_64; sum=$RUSTUP_X86_64_SHA256 ;; \
-        arm64) arch=aarch64; sum=$RUSTUP_AARCH64_SHA256 ;; \
-        *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
-    esac \
-    && init=/ish/.work/tmp/rustup-init \
-    && wget -O "$init" "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${arch}-unknown-linux-musl/rustup-init" \
-    && echo "$sum  $init" | sha256sum -c - \
-    && chmod +x "$init" \
-    && "$init" -y --default-toolchain none \
-    && rm "$init"
+COPY --from=rust /root/.rustup /root/.rustup
+COPY --from=rust /root/.cargo/bin /root/.cargo/bin
 
 ENV PATH="/opt/llvm-musl/bin:/root/.cargo/bin:$PATH" \
     CC="/opt/llvm-musl/bin/clang" \
@@ -75,12 +62,7 @@ ENV PATH="/opt/llvm-musl/bin:/root/.cargo/bin:$PATH" \
 
 COPY rust-toolchain.toml /tmp/rust-toolchain.toml
 RUN channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' /tmp/rust-toolchain.toml)" \
-    && test -n "$channel" \
-    && rustup toolchain install "$channel" \
-        --target x86_64-unknown-linux-musl \
-        --target aarch64-unknown-linux-musl \
-        --component rust-src \
-    && rustup default "$channel" \
+    && test "$(rustup default | cut -d' ' -f1)" = "$channel-$(rustc --print host-tuple)" \
     && rm /tmp/rust-toolchain.toml
 
 # Host proc-macro links search rustc's target library directory for CRT
