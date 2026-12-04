@@ -1,6 +1,6 @@
 FROM ghcr.io/joshuarli/musl-toolchain@sha256:f088acc11e8573ebee6a0b15c151c1f172ad5dfe902eea0d821830048035b8dd AS rust
 FROM oci.17166969.xyz/fleet/alpine@sha256:18e8d8bac0133eb0e38c6c29bf0ec278fab454b3af55de7326ef5b7afbddb793
-COPY --from=oci.17166969.xyz/owned-tools@sha256:be78618c72ffc8bba93ab4cab1ed965372d6a58050f749af1258f486513c2021 /opt/laputa /opt/laputa
+COPY --from=oci.17166969.xyz/owned-tools@sha256:df23a1a8a44386afea9a5c5325809f2dfb4c6657021a7c8eb839a435354015cb /opt/laputa /opt/laputa
 ENV PATH=/opt/laputa/cpython/bin:$PATH:/opt/laputa/bin
 # The PTY tests run git with PATH=/usr/bin:/bin, where Alpine's git package lived.
 RUN ln -s /opt/laputa/bin/git /usr/bin/git
