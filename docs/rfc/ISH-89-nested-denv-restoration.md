@@ -12,7 +12,7 @@ recommendation is an independently owned, removable layer.
 ## Motivation
 
 [`init`](../../src/denv.rs) replaces the inherited record ID, while inherited
-`__DENV_STATE` can skip refresh. The [ticket](../../TODO.md#ish-89--p2--nested-denv-sessions-lose-project-restoration-provenance)
+`__DENV_STATE` can skip refresh. The [ticket](../../TODO.md#ish-89--p4--nested-denv-sessions-lose-project-restoration-provenance)
 reproduces a child retaining project variables after clearing project markers.
 
 The [environment ownership decision](ISH-15-environment-and-shell-ownership.md)

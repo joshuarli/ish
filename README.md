@@ -161,11 +161,10 @@ filesystem cannot support journaled staging or atomic replacement. See
 [File operation reference](docs/filesystem.md) for collision options,
 recovery, and platform-specific behavior.
 
-Native `rsync` currently has destructive overlap and destination-symlink
-defects, including deletion outside the destination with `--delete`.
-Use an explicit external executable while those
-[data-safety defects](TODO.md#ish-83--p1--rsync-can-delete-its-source-or-files-outside-its-destination)
-remain open. Its deletion path has no journaled recovery.
+Native `rsync` checks every mapping before it changes anything, rejects
+overlapping operands with status 2, and never follows a destination symlink.
+Its deletion path has no journaled recovery. See
+[Local synchronization](docs/filesystem.md#local-synchronization-rsync).
 
 ## Job control and terminal
 

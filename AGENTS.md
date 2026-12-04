@@ -1,7 +1,7 @@
 ish is an interactive-only shell written in Rust. The README is the user-facing
 behavior contract.
 
-The roadmap, [docs/roadmap.md](docs/roadmap.md), holds all current and future work; its Status is the resume point.
+The roadmap, [docs/roadmap.md](docs/roadmap.md), holds current and future work.
 
 ## Commands
 
@@ -64,7 +64,8 @@ The roadmap, [docs/roadmap.md](docs/roadmap.md), holds all current and future wo
 - History search ranking and session snapshots: [History search](docs/history-search.md).
 - Completion matching, ordering, and hot-path constraints: [Completion](docs/completion.md).
 - Design decisions: [capture and retirement](docs/rfc/ISH-32-capture-and-retire.md) and [release delivery](docs/rfc/ISH-42-release-delivery.md); all RFCs are in [docs/rfc](docs/rfc/). Dependency and data-structure decisions: [decisions](docs/decisions.md).
-- PTY test environment and synchronization: [PTY tests](docs/ptytest.md).
+- PTY test environment and synchronization: [PTY tests](docs/ptytest.md). Terminal behavior acceptance: [terminal interoperability matrix](docs/terminal-interop-matrix.md).
+- Vendored `fz` picker contract and integration validation: [fuzzy pickers](docs/fuzzy-pickers.md) and [fz integration](docs/verification/fz-integration.md).
 - Lean project and bridge commands: [formal guide](formal/README.md),
   [protocol](formal/PROTOCOL.md), and
   [verification coverage](docs/verification/coverage.md).
