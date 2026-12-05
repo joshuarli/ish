@@ -15,7 +15,6 @@ RUN apk add --no-cache --repository=https://mirror.17166969.xyz/current/alpine/v
     bash=5.3.9-r1 \
     file=5.47-r2 \
     make=4.4.1-r4 \
-    aws-lc=5.0.0-r3 \
     strace=6.19-r1 \
     musl-dev=1.2.6-r3 \
     libgcc=15.2.0-r5 \
