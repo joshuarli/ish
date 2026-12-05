@@ -51,18 +51,12 @@ case "$command_name" in
         fixture_root=$1
         printf 'platform=%s\n' "$(uname -s)"
         printf 'architecture=%s\n' "$(uname -m)"
-        printf 'filesystem_device=%s\n' "$(stat -c %d "$fixture_root" 2>/dev/null || stat -f %d "$fixture_root")"
-        case "$(uname -s)" in
-            Linux)
-                if command -v findmnt >/dev/null 2>&1; then
-                    printf 'filesystem_type=%s\n' "$(findmnt -no FSTYPE -T "$fixture_root")"
-                else
-                    printf 'filesystem_type=%s\n' "$(stat -f -c %T "$fixture_root")"
-                fi
-                ;;
-            Darwin) printf 'filesystem_type=%s\n' "$(stat -f %T "$fixture_root")" ;;
-            *) printf '%s\n' 'filesystem_type=unknown' ;;
-        esac
+        printf 'filesystem_device=%s\n' "$(python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_dev)' "$fixture_root")"
+        mount_point=$(df -P "$fixture_root" | awk 'NR == 2 { print $NF }')
+        filesystem_type=$(mount | awk -v mount_point="$mount_point" '
+            $2 == "on" && $3 == mount_point { type = ($4 == "type") ? $5 : $4; gsub(/[(,]/, "", type) }
+            END { print type }')
+        printf 'filesystem_type=%s\n' "${filesystem_type:-unknown}"
         printf 'filesystem_mount=%s\n' "$(df -P "$fixture_root" | tail -n 1)"
         cp_path=$(command -v cp || true)
         cp_text=$(cp --version 2>&1 | head -n 2 || true)
