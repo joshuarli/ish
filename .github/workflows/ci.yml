@@ -98,10 +98,10 @@ jobs:
         uses: laputa-systems/buildlib/kache-restore@232ff3c587ba7561129c22dbec21348ec315a534 # v0.9.0
         with:
           target: native-${{ matrix.target }}
+      - name: Create kache cache directory
+        run: mkdir -p "$KACHE_CACHE_DIR"
       - name: Lint and test in image
-        run: |
-          mkdir -p "$KACHE_CACHE_DIR"
-          make test-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}"
+        run: make test-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}"
       - uses: laputa-systems/buildlib/kache-save@232ff3c587ba7561129c22dbec21348ec315a534 # v0.9.0
         with:
           key: ${{ steps.repomod-kache.outputs.key }}
