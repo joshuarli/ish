@@ -35,7 +35,7 @@ jobs:
           persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show active-toolchain
-      - uses: laputa-systems/buildlib/setup@232ff3c587ba7561129c22dbec21348ec315a534 # v0.9.0
+      - uses: laputa-systems/buildlib/setup@2da717c9157b9312f88972fd944c1f1f2a59d6af # v0.10.0
         with:
           tools: kache
           lock: .github/tools.lock.json
@@ -90,7 +90,7 @@ jobs:
           tags: ish-builder:${{ matrix.target }}
           cache-from: type=gha,scope=ish-${{ matrix.target }}
       - name: Install pinned kache
-        uses: laputa-systems/buildlib/setup@232ff3c587ba7561129c22dbec21348ec315a534 # v0.9.0
+        uses: laputa-systems/buildlib/setup@2da717c9157b9312f88972fd944c1f1f2a59d6af # v0.10.0
         with:
           tools: kache
           lock: .github/tools.lock.json
@@ -129,7 +129,7 @@ jobs:
           test: "false"
       - name: Install Rust toolchain
         run: rustup show active-toolchain
-      - uses: laputa-systems/buildlib/setup@232ff3c587ba7561129c22dbec21348ec315a534 # v0.9.0
+      - uses: laputa-systems/buildlib/setup@2da717c9157b9312f88972fd944c1f1f2a59d6af # v0.10.0
         with:
           tools: kache
           lock: .github/tools.lock.json
