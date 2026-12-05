@@ -171,19 +171,9 @@ fn perl_os_name() -> &'static str {
     "darwin"
 }
 
-#[cfg(target_os = "windows")]
-fn perl_os_name() -> &'static str {
-    "MSWin32"
-}
-
 #[cfg(target_os = "linux")]
 fn perl_os_name() -> &'static str {
     "linux"
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-fn perl_os_name() -> &'static str {
-    std::env::consts::OS
 }
 
 fn exit_label(output: &executor::ProcessOutput) -> String {
