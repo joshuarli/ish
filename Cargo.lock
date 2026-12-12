@@ -662,9 +662,9 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rustybench"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "51f626af27819f24b653b2487cc713ed0909d98623b34b9ced2f37ef8c940672"
+checksum = "954de1f2951536a67fae0039cbb69d8f69b354001dea884f429792bff8991ed3"
 dependencies = [
  "deser",
  "deser-json",
@@ -676,9 +676,9 @@ dependencies = [
 
 [[package]]
 name = "rustybench-macros"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "834b0e27a6f3d0a447981d3a00b2e37e035d7639b6d0afa23fe3d3a9c64e7c31"
+checksum = "cf2f68b33c515158f41a1be13f6d5cbc15727c8e07f7911ab522eb1b9301909c"
 dependencies = [
  "syn 3.0.10",
 ]
