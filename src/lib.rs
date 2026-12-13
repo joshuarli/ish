@@ -1,4 +1,5 @@
 pub mod alias;
+mod arg_complete;
 pub mod builtin;
 pub mod capture;
 pub mod cd_rewrite;

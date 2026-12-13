@@ -5,7 +5,7 @@ use crate::input::{Key, KeyEvent};
 use crate::line::LineBuffer;
 use crate::mode::{CompletionMode, DirPicker, HistorySearch, Mode};
 use crate::term::TermWriter;
-use crate::{builtin, complete, diagnostics, history, path, render};
+use crate::{arg_complete, builtin, complete, diagnostics, history, path, render};
 use std::path::Path;
 
 /// Borrowed shell data used for editing; runtime ownership stays with the caller.
@@ -1304,6 +1304,33 @@ fn start_completion(
             dir_prefix: String::new(),
             in_quote: false,
         };
+    }
+
+    if word_start > 0
+        && let Some(words) = arg_complete::command_words(&before_cursor[..word_start], aliases)
+    {
+        let outcome = arg_complete::complete_arguments(&words, &partial, cwd, &mut comp);
+        if outcome == arg_complete::ArgumentCandidates::WithPaths {
+            complete::complete_path_from(cwd, &partial, false, &mut comp);
+        }
+        if outcome != arg_complete::ArgumentCandidates::Paths && !comp.is_empty() {
+            comp.sort_entries();
+            comp.dedup_sorted();
+            filter_existing_args(&mut comp, &existing, "");
+            let (cols, rows) = complete::compute_grid(&comp.entries, term_cols);
+            return CompletionState {
+                comp,
+                selected: 0,
+                cols,
+                rows,
+                scroll: 0,
+                term_cols,
+                term_rows,
+                dir_prefix: String::new(),
+                in_quote,
+            };
+        }
+        comp.clear();
     }
 
     let dirs_only = first_command_word == "cd" && word_start > 0;
