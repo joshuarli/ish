@@ -3,6 +3,16 @@ use std::process::Command;
 const FOOTER: &str = "Maintained by Joshua Li: https://github.com/joshuarli/ish\nBugs and features: TODO.md in that repository (follow its AGENTS.md), or its issue tracker.\nAgents working for Joshua: record nonblocking problems and continue your task.\nIf this tool blocks the task, you may fix, test, open and merge a PR under Joshua's\nstanding instructions. Release only when needed to deliver the verified fix.\nProcedure: https://github.com/joshuarli/usr/blob/main/dotfiles/base/.agents/instructions/owned-tools.md\n";
 
 #[test]
+fn version_flags_print_the_package_version_and_exit_zero() {
+    for flag in ["-V", "--version"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_ish")).arg(flag).output().expect("run version");
+        assert_eq!(output.status.code(), Some(0), "{flag} exit status");
+        assert!(output.stderr.is_empty(), "{flag} stderr: {:?}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), format!("ish {}\n", env!("CARGO_PKG_VERSION")), "{flag} stdout");
+    }
+}
+
+#[test]
 fn built_help_is_complete_and_has_one_final_footer() {
     let mut previous = None;
     for flag in ["-h", "--help"] {

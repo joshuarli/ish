@@ -45,9 +45,9 @@ mv [OPTIONS] --into DIRECTORY SOURCE...
 ```
 
 The two-operand form maps the source object to exactly `DESTINATION`,
-unless `DESTINATION` is an existing directory. When it is a directory,
-the source moves inside it under its basename, so `mv a ~/b` becomes
-`~/b/a` when `~/b` exists as a directory. The appended target still
+unless `DESTINATION` is an existing directory or a symlink to one. Then the
+source moves inside it under its basename, so `mv a ~/b` becomes `~/b/a`
+when `~/b` exists as a directory or a symlink to one. The appended target still
 respects the collision policy: it errors without `--replace` or `-n`,
 skips with `-n`, and replaces supported leaves with `--replace`.
 `--merge` keeps directory-merge behavior for two directories.
@@ -86,7 +86,8 @@ with either. Without `--merge`, an existing directory is a collision, even when
 empty. `--replace` never replaces a directory tree. A file/directory or
 file/symlink type conflict is an error. With `-n`, any existing target may be
 skipped without changing it. A destination symlink is an object, not a path to
-its referent.
+its referent, except that a final symlink to a directory selects that directory
+as the container.
 
 During a merge, existing destination directories retain their configured
 ownership, mode, ACLs, and extended attributes. Child operations can change

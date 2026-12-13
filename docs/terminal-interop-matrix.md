@@ -1,4 +1,4 @@
-# Terminal interoperability matrix (ISH-80)
+# Terminal interoperability matrix
 
 Standing acceptance requirement for terminal behavior after ISH-73 capture removal and ISH-74 OSC 133 integration. Deterministic PTY coverage is automated; native terminal/multiplexer observations are recorded separately. Unavailable native environments are explicitly unverified and are not counted as passes.
 

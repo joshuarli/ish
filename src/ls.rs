@@ -27,6 +27,9 @@ pub fn list_dir(path: impl AsRef<std::path::Path>, show_hidden: bool) -> i32 {
         Err(e) => {
             let cmd = if show_hidden { "ll" } else { "l" };
             report!("ish: {cmd}: {}: {e}", path.display());
+            if let Some(hint) = privacy_denial_hint(&e) {
+                report!("{hint}");
+            }
             return 1;
         }
     };
@@ -40,6 +43,20 @@ pub fn list_dir(path: impl AsRef<std::path::Path>, show_hidden: bool) -> i32 {
         .then(|| usize::from(term::term_size().1));
     print!("{}", render(&entries, terminal_cols));
     0
+}
+
+const MACOS_PRIVACY_HINT: &str = "\
+ish: macOS privacy controls block your terminal from reading this folder.
+ish: To allow it, open System Settings > Privacy & Security > Full Disk Access,
+ish: turn on your terminal app, then quit and reopen the terminal.
+ish: Open that page with:
+    open 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles'";
+
+// macOS reports privacy-control (TCC) denials as EPERM; ordinary permission
+// failures are EACCES.
+fn privacy_denial_hint(error: &std::io::Error) -> Option<&'static str> {
+    let denied = error.raw_os_error() == Some(rustix::io::Errno::PERM.raw_os_error());
+    (cfg!(target_os = "macos") && denied).then_some(MACOS_PRIVACY_HINT)
 }
 
 const MAX_NAME_LINES: usize = 3;
@@ -611,7 +628,7 @@ fn age_shade(diff: i64) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{age_shade, name_dimmed, read_entries, relative_age};
+    use super::{age_shade, name_dimmed, privacy_denial_hint, read_entries, relative_age};
     use crate::line::str_width;
     use std::os::unix::fs::MetadataExt;
     use std::path::Path;
@@ -619,6 +636,21 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn privacy_hint_names_full_disk_access_only_for_macos_eperm() {
+        let eperm = std::io::Error::from_raw_os_error(rustix::io::Errno::PERM.raw_os_error());
+        let eacces = std::io::Error::from_raw_os_error(rustix::io::Errno::ACCESS.raw_os_error());
+        let hint = privacy_denial_hint(&eperm);
+        if cfg!(target_os = "macos") {
+            let hint = hint.expect("EPERM on macOS is a privacy-control denial");
+            assert!(hint.contains("Privacy & Security > Full Disk Access"), "hint: {hint}");
+            assert!(hint.contains("Privacy_AllFiles"), "hint: {hint}");
+        } else {
+            assert_eq!(hint, None, "only macOS privacy controls report EPERM for listing");
+        }
+        assert_eq!(privacy_denial_hint(&eacces), None, "EACCES is an ordinary permission failure");
+    }
 
     fn tempdir(files: &[&str]) -> std::path::PathBuf {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);

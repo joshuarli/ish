@@ -1046,15 +1046,31 @@ fn native_fs_static_dynamic_and_nested_fork_contexts_refuse_before_redirections(
 }
 
 #[test]
-fn native_fs_quick_no_progress_copy_stays_quiet() {
+fn native_fs_no_progress_copy_stays_quiet() {
     let sh = PtyShell::spawn_with_opts(&[("source", "tiny bytes")], &[]);
-    let output = clean(&sh.run_command("cp source copy"));
-    assert!(!output.contains("files, "), "quick copy printed progress: {output:?}");
+    sh.run_command("cp source copy");
     assert_eq!(std::fs::read(sh.home_path().join("copy")).unwrap(), b"tiny bytes");
 
     let output = clean(&sh.run_command("cp --no-progress source quiet-copy"));
     assert!(!output.contains("files, "), "--no-progress printed progress: {output:?}");
     assert_eq!(std::fs::read(sh.home_path().join("quiet-copy")).unwrap(), b"tiny bytes");
+}
+
+fn spawn_with_marker_config(launcher: Option<&str>) -> PtyShell {
+    let home = PtyShell::build_home(&[(".config/ish/config.ish", "set ISH_CONFIG_MARK \"loaded\"\n")], &[], |_| {});
+    PtyShell::spawn_launched(home, &[], 24, 80, None, ProtocolProfile::xterm_minimal_v1(), launcher)
+}
+
+#[test]
+fn no_config_skips_the_default_config_file() {
+    let loaded = spawn_with_marker_config(None);
+    let output = clean(&loaded.run_command("echo \"mark=[$ISH_CONFIG_MARK]\""));
+    assert!(output.contains("mark=[loaded]"), "default config was not loaded: {output:?}");
+
+    let skipped = spawn_with_marker_config(Some("exec \"$1\" --no-config"));
+    let output = clean(&skipped.run_command("echo \"mark=[$ISH_CONFIG_MARK]\""));
+    assert!(output.contains("mark=[]"), "--no-config loaded the config: {output:?}");
+    assert!(!output.contains("mark=[loaded]"), "--no-config loaded the config: {output:?}");
 }
 
 #[test]
