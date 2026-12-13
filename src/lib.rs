@@ -17,6 +17,7 @@ pub mod fuzzy_input;
 mod fs_command;
 pub mod sync_command;
 pub mod foreground;
+pub mod highlight;
 pub mod history;
 pub mod input;
 pub mod job;

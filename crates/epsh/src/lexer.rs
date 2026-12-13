@@ -1414,25 +1414,25 @@ impl Lexer {
     }
 
     fn reserved_word(word: &str) -> Option<Token> {
-        match word {
-            "if" => Some(Token::If),
-            "then" => Some(Token::Then),
-            "else" => Some(Token::Else),
-            "elif" => Some(Token::Elif),
-            "fi" => Some(Token::Fi),
-            "do" => Some(Token::Do),
-            "done" => Some(Token::Done),
-            "case" => Some(Token::Case),
-            "esac" => Some(Token::Esac),
-            "while" => Some(Token::While),
-            "until" => Some(Token::Until),
-            "for" => Some(Token::For),
-            "in" => Some(Token::In),
-            "{" => Some(Token::Lbrace),
-            "}" => Some(Token::Rbrace),
-            "!" => Some(Token::Bang),
-            _ => None,
-        }
+        use crate::scan::ReservedWord;
+        Some(match ReservedWord::parse(word)? {
+            ReservedWord::If => Token::If,
+            ReservedWord::Then => Token::Then,
+            ReservedWord::Else => Token::Else,
+            ReservedWord::Elif => Token::Elif,
+            ReservedWord::Fi => Token::Fi,
+            ReservedWord::Do => Token::Do,
+            ReservedWord::Done => Token::Done,
+            ReservedWord::Case => Token::Case,
+            ReservedWord::Esac => Token::Esac,
+            ReservedWord::While => Token::While,
+            ReservedWord::Until => Token::Until,
+            ReservedWord::For => Token::For,
+            ReservedWord::In => Token::In,
+            ReservedWord::LBrace => Token::Lbrace,
+            ReservedWord::RBrace => Token::Rbrace,
+            ReservedWord::Bang => Token::Bang,
+        })
     }
 }
 

@@ -2565,6 +2565,24 @@ fn completed_line(sh: &PtyShell, typed: &str) -> String {
 }
 
 #[test]
+fn typed_input_is_highlighted_before_enter() {
+    let sh = PtyShell::spawn();
+    sh.type_str("nosuchcmd-ish 'q' | true &");
+    sh.wait_for_quiescence(300);
+    let raw = String::from_utf8_lossy(&sh.raw_output_bytes()).into_owned();
+    sh.ctrl_c();
+    for styled in [
+        "\x1b[31mnosuchcmd-ish",
+        "\x1b[33m'q'",
+        "\x1b[36m|",
+        "\x1b[32mtrue",
+        "\x1b[31m&",
+    ] {
+        assert!(raw.contains(styled), "expected {styled:?} in {raw:?}");
+    }
+}
+
+#[test]
 fn tab_completion_offers_git_refs_and_builtin_options() {
     let id = "0123456789abcdef0123456789abcdef01234567";
     let sh = PtyShell::spawn_with_opts(

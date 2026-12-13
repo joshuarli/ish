@@ -18,6 +18,7 @@ use epsh::eval;
 use epsh::expand;
 use epsh::lexer;
 use epsh::parser;
+use epsh::scan;
 use epsh::shell_bytes;
 use epsh::var;
 
@@ -319,4 +320,15 @@ fn result_type_alias() {
     fn _example() -> error::Result<()> {
         Ok(())
     }
+}
+
+#[test]
+fn scanner_types() {
+    let lexemes: Vec<_> = scan::Scanner::new("! ls >out").collect();
+    assert_eq!(lexemes.len(), 4);
+    assert_eq!(scan::ReservedWord::parse("!"), Some(scan::ReservedWord::Bang));
+    assert_eq!(scan::ReservedWord::parse("ls"), None);
+    let incomplete: Box<dyn std::error::Error + Send + Sync> =
+        Box::new(scan::Scanner::new("echo 'open").find_map(Result::err).expect("incomplete"));
+    assert_eq!(incomplete.to_string(), "token at byte 5 is incomplete");
 }
