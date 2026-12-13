@@ -8,8 +8,21 @@ fn version_flags_print_the_package_version_and_exit_zero() {
         let output = Command::new(env!("CARGO_BIN_EXE_ish")).arg(flag).output().expect("run version");
         assert_eq!(output.status.code(), Some(0), "{flag} exit status");
         assert!(output.stderr.is_empty(), "{flag} stderr: {:?}", String::from_utf8_lossy(&output.stderr));
-        assert_eq!(String::from_utf8(output.stdout).unwrap(), format!("ish {}\n", env!("CARGO_PKG_VERSION")), "{flag} stdout");
+        let expected = match option_env!("ISH_REVISION") {
+            Some(revision) => format!("ish {} ({revision})\n", env!("CARGO_PKG_VERSION")),
+            None => format!("ish {}\n", env!("CARGO_PKG_VERSION")),
+        };
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), expected, "{flag} stdout");
     }
+}
+
+#[test]
+fn version_names_the_checked_out_revision() {
+    let head = Command::new("git").args(["rev-parse", "HEAD"]).current_dir(env!("CARGO_MANIFEST_DIR")).output();
+    let Some(head) = head.ok().filter(|output| output.status.success()) else { return };
+    let head = String::from_utf8(head.stdout).unwrap();
+    let Some(revision) = option_env!("ISH_REVISION") else { panic!("a git checkout must embed its revision") };
+    assert!(head.starts_with(revision), "embedded {revision} does not match HEAD {head}");
 }
 
 #[test]
