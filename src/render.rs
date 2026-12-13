@@ -127,6 +127,26 @@ fn write_text(tw: &mut TermWriter, s: &str) {
     }
 }
 
+/// Write `segment`, which starts at byte `offset` of the line, with the parts
+/// of `spans` that fall inside it styled.
+fn write_highlighted(tw: &mut TermWriter, segment: &str, offset: usize, spans: &[crate::highlight::Span]) {
+    let end = offset + segment.len();
+    let mut written = offset;
+    for span in spans.iter().filter(|span| span.end > offset && span.start < end) {
+        let start = span.start.max(written);
+        let stop = span.end.min(end);
+        if start >= stop {
+            continue;
+        }
+        write_text(tw, &segment[written - offset..start - offset]);
+        tw.write_str(span.style.sgr());
+        write_text(tw, &segment[start - offset..stop - offset]);
+        tw.write_str("\x1b[0m");
+        written = stop;
+    }
+    write_text(tw, &segment[written - offset..]);
+}
+
 fn write_history_row(
     tw: &mut TermWriter,
     text: &str,
@@ -263,7 +283,7 @@ struct CompletionGridLayout {
 
 #[derive(Default)]
 pub struct RenderOpts<'a> {
-    pub cmd_color: Option<bool>,
+    pub highlights: &'a [crate::highlight::Span],
     pub suggestion: &'a str,
 }
 
@@ -499,17 +519,7 @@ pub fn render_line(
 
     tw.write_str(prompt);
 
-    match opts.cmd_color {
-        Some(valid) => {
-            let color = if valid { "\x1b[32m" } else { "\x1b[31m" };
-            let first_end = text.find(|c: char| c.is_whitespace()).unwrap_or(text.len());
-            tw.write_str(color);
-            write_text(tw, &text[..first_end]);
-            tw.write_str("\x1b[0m");
-            write_text(tw, &text[first_end..]);
-        }
-        None => write_text(tw, text),
-    }
+    write_highlighted(tw, text, 0, opts.highlights);
 
     if !opts.suggestion.is_empty() {
         tw.write_str("\x1b[38;5;8m");
@@ -544,28 +554,16 @@ fn render_line_multiline(
     let layout = layout_multiline_prompt(prompt_display_len, line, cols);
     begin_region_render(tw, prev, layout.region);
 
+    let mut offset = 0;
     for (i, segment) in text.split('\n').enumerate() {
         if i == 0 {
             tw.write_str(prompt);
-
-            match opts.cmd_color {
-                Some(valid) => {
-                    let color = if valid { "\x1b[32m" } else { "\x1b[31m" };
-                    let first_end = segment
-                        .find(|c: char| c.is_whitespace())
-                        .unwrap_or(segment.len());
-                    tw.write_str(color);
-                    write_text(tw, &segment[..first_end]);
-                    tw.write_str("\x1b[0m");
-                    write_text(tw, &segment[first_end..]);
-                }
-                None => write_text(tw, segment),
-            }
         } else {
             tw.write_str("\r\n");
             tw.write_str(cont_prompt);
-            write_text(tw, segment);
         }
+        write_highlighted(tw, segment, offset, opts.highlights);
+        offset += segment.len() + 1;
     }
 
     if layout.needs_forced_wrap {
@@ -986,6 +984,39 @@ mod tests {
 
     fn render_simple(prompt: &str, text: &str, cols: u16) -> (RenderedRegion, Vec<u8>) {
         render_with_suggestion(prompt, text, "", cols)
+    }
+
+    #[test]
+    fn highlighted_spans_are_styled_and_control_bytes_stay_neutralized() {
+        use crate::highlight::{Span, Style};
+        let mut tw = TermWriter::new();
+        let line = make_line("ls\u{1b}x | wc");
+        let highlights = [
+            Span { start: 0, end: 4, style: Style::KnownCommand },
+            Span { start: 5, end: 6, style: Style::Operator },
+            Span { start: 7, end: 9, style: Style::UnknownCommand },
+        ];
+        let opts = RenderOpts { highlights: &highlights, ..Default::default() };
+        render_line(&mut tw, "$ ", 2, &line, 80, RenderedRegion::default(), &opts);
+        let out = String::from_utf8(tw.as_bytes().to_vec()).unwrap();
+        let escape = crate::line::display_char('\u{1b}');
+        assert!(out.contains(&format!("\x1b[32mls{escape}x\x1b[0m \x1b[36m|\x1b[0m \x1b[31mwc\x1b[0m")), "{out:?}");
+    }
+
+    #[test]
+    fn multiline_highlights_follow_line_offsets() {
+        use crate::highlight::{Span, Style};
+        let mut tw = TermWriter::new();
+        let line = make_line("echo a |\ngrep b");
+        let highlights = [
+            Span { start: 0, end: 4, style: Style::KnownCommand },
+            Span { start: 7, end: 8, style: Style::Operator },
+            Span { start: 9, end: 13, style: Style::KnownCommand },
+        ];
+        let opts = RenderOpts { highlights: &highlights, ..Default::default() };
+        render_line(&mut tw, "$ ", 2, &line, 80, RenderedRegion::default(), &opts);
+        let out = String::from_utf8(tw.as_bytes().to_vec()).unwrap();
+        assert!(out.contains("\x1b[32mecho\x1b[0m a \x1b[36m|\x1b[0m\r\n  \x1b[32mgrep\x1b[0m b"), "{out:?}");
     }
 
     fn render_with_suggestion(
