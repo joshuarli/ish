@@ -43,6 +43,11 @@ alias .. "cd .."
 The prompt shows the user, host, shortened working directory, Git branch, and
 last command status. A red `*` marks a dirty `denv` environment.
 
+Input is colored as you type: the command word is green when ish can run it
+and red when it cannot, quoted text and operators have their own colors, and
+syntax ish refuses, such as `&` or a subshell, is shown in red before you press
+Enter. Enter still decides what runs.
+
 | Key | Action |
 |---|---|
 | Up / Down | Move through wrapped input; search history at the input boundary |

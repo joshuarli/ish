@@ -61,15 +61,6 @@ won't-do decisions.
 - **Fix with:** none
 - **Effort:** S
 
-### ISH-78 · P4 · Add parser-aware highlighting and diagnostics
-
-- **Area:** Editor feedback
-- **Where:** `src/editor.rs`, `src/render.rs`, `src/dispatch.rs`, epsh lexer/parser interfaces, editor/PTY tests, `README.md`
-- **Problem:** Only the command word is colored; quotes, operators, redirections, and unsupported syntax get no feedback until Enter.
-- **Recommendation:** Reuse the epsh inspection added for argument-aware completion to color words, quotes, operators and redirections, and mark syntax `dispatch::plan()` will refuse. Inspection never evaluates or mutates state; dispatch stays authoritative. Keep a small fixed color set.
-- **Fix with:** `single-source-of-truth`
-- **Effort:** M
-
 ### ISH-89 · P4 · Nested denv sessions lose project restoration provenance
 
 - **Area:** Data

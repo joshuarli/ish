@@ -17,6 +17,7 @@ static ALLOC: AllocProfiler = AllocProfiler::system();
 
 use ish::alias::AliasMap;
 use ish::complete::{self, CompletionState};
+use ish::highlight;
 use ish::history::History;
 use ish::line::LineBuffer;
 use ish::ls;
@@ -494,6 +495,7 @@ fn keypress_render_benchmark(bencher: Bencher, initial: &str, inserted: char) {
     let mut path_cache = PathCache::new();
     let mut tw = TermWriter::new();
     let mut region = RenderedRegion::default();
+    let mut highlights = Vec::new();
 
     bench_with_syscall_trace(bencher, || {
         line.insert_char(inserted);
@@ -506,9 +508,10 @@ fn keypress_render_benchmark(bencher: Bencher, initial: &str, inserted: char) {
         } else {
             ""
         };
+        // PATH bytes from the store; a representative constant is fine here.
+        highlight::highlight_into(line.text(), &mut highlights, |name| path_cache.contains(name, b"/usr/local/bin:/usr/bin:/bin"));
         let opts = render::RenderOpts {
-            // PATH bytes from the store; a representative constant is fine here.
-            cmd_color: Some(path_cache.contains("git", b"/usr/local/bin:/usr/bin:/bin")),
+            highlights: &highlights,
             suggestion,
         };
         tw.clear_buffer();

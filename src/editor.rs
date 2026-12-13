@@ -5,7 +5,7 @@ use crate::input::{Key, KeyEvent};
 use crate::line::LineBuffer;
 use crate::mode::{CompletionMode, DirPicker, HistorySearch, Mode};
 use crate::term::TermWriter;
-use crate::{arg_complete, builtin, complete, diagnostics, history, path, render};
+use crate::{arg_complete, builtin, complete, diagnostics, highlight, history, path, render};
 use std::path::Path;
 
 /// Borrowed shell data used for editing; runtime ownership stays with the caller.
@@ -34,6 +34,7 @@ struct EditorState {
     completion_buffer: complete::Completions,
     history_match_buffer: Vec<FuzzyMatch>,
     path_cache: path::PathCache,
+    highlight_buffer: Vec<highlight::Span>,
 }
 
 struct Editing<'a> {
@@ -49,11 +50,12 @@ struct Editing<'a> {
     completion_buffer: &'a mut complete::Completions,
     history_match_buffer: &'a mut Vec<FuzzyMatch>,
     path_cache: &'a mut path::PathCache,
+    highlight_buffer: &'a mut Vec<highlight::Span>,
 }
 impl EditorState {
     fn editing<'a>(&'a mut self, context: &'a EditorContext<'_>) -> Editing<'a> {
         Editing { aliases: context.aliases, history: context.history, cwd: context.cwd, home: context.home, home_display: context.home_display, path: context.path, dir_stack: context.directories,
-            rows: self.rows, cols: self.cols, completion_buffer: &mut self.completion_buffer, history_match_buffer: &mut self.history_match_buffer, path_cache: &mut self.path_cache }
+            rows: self.rows, cols: self.cols, completion_buffer: &mut self.completion_buffer, history_match_buffer: &mut self.history_match_buffer, path_cache: &mut self.path_cache, highlight_buffer: &mut self.highlight_buffer }
     }
 }
 
@@ -63,7 +65,7 @@ impl Editor {
         Self {
             view: EditView { tw: TermWriter::new(), line: LineBuffer::new(), history_idx: None, saved_line: String::new(), grid_column: None, prompt_str: String::new(), prompt_display_len: 0, region: render::RenderedRegion::default(), history_cache: render::HistoryPagerCache::default(), undo: UndoState::new() },
             mode: Mode::Normal,
-            state: EditorState { rows, cols, completion_buffer: complete::Completions::with_capacity(2048, 64), history_match_buffer: Vec::with_capacity(200), path_cache: path::PathCache::new() },
+            state: EditorState { rows, cols, completion_buffer: complete::Completions::with_capacity(2048, 64), history_match_buffer: Vec::with_capacity(200), path_cache: path::PathCache::new(), highlight_buffer: Vec::with_capacity(32) },
         }
     }
     /// Start an empty input line with an owned prompt while retaining reusable caches.
@@ -666,27 +668,16 @@ fn render_prompt_region(
 ) -> render::RenderedRegion {
     let (p, pdl) = active_prompt(prompt_str, prompt_display_len);
 
-    let cmd_color = if !line.has_newlines() {
-        let first = line.text().split_whitespace().next().unwrap_or("");
-        if first.is_empty() {
-            None
-        } else if builtin::is_builtin(first)
-            || shell.aliases.get(first).is_some()
-            || first.contains('/')
-        {
-            Some(true)
-        } else if builtin::is_refused_epsh_builtin(first) {
-            Some(false)
+    let Editing { aliases, path, path_cache, highlight_buffer, .. } = shell;
+    highlight::highlight_into(line.text(), highlight_buffer, |name| {
+        if builtin::is_builtin(name) || aliases.get(name).is_some() || name.contains('/') {
+            true
+        } else if builtin::is_refused_epsh_builtin(name) {
+            false
         } else {
-            Some(
-                shell
-                    .path_cache
-                    .contains(first, shell.path),
-            )
+            path_cache.contains(name, path)
         }
-    } else {
-        None
-    };
+    });
 
     let text = line.text();
     let suggestion = if text.len() >= 3 && !line.has_newlines() && line.cursor() == text.len() {
@@ -700,7 +691,7 @@ fn render_prompt_region(
     };
 
     let opts = render::RenderOpts {
-        cmd_color,
+        highlights: shell.highlight_buffer,
         suggestion,
     };
     render::render_line(tw, p, pdl, line, shell.cols, region, &opts)
