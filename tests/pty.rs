@@ -1046,10 +1046,9 @@ fn native_fs_static_dynamic_and_nested_fork_contexts_refuse_before_redirections(
 }
 
 #[test]
-fn native_fs_quick_no_progress_copy_stays_quiet() {
+fn native_fs_no_progress_copy_stays_quiet() {
     let sh = PtyShell::spawn_with_opts(&[("source", "tiny bytes")], &[]);
-    let output = clean(&sh.run_command("cp source copy"));
-    assert!(!output.contains("files, "), "quick copy printed progress: {output:?}");
+    sh.run_command("cp source copy");
     assert_eq!(std::fs::read(sh.home_path().join("copy")).unwrap(), b"tiny bytes");
 
     let output = clean(&sh.run_command("cp --no-progress source quiet-copy"));

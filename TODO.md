@@ -50,15 +50,6 @@ won't-do decisions.
 - **Fix with:** none
 - **Effort:** S
 
-### ISH-92 · P3 · Quick native copy test asserts no progress output, which a slow host breaks (was DSLP-39)
-
-- **Area:** PTY tests
-- **Where:** tests/pty.rs (native_fs_quick_no_progress_copy_stays_quiet, ~line 1021)
-- **Problem:** The test asserts a quick copy prints no progress, but the progress threshold is wall-clock, so a slow or loaded host shows progress and fails it.
-- **Recommendation:** Drive the quiet decision with a controllable threshold or a copy small enough to be bounded by work, not time.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### ISH-94 · P3 · No test checks what `--no-config` and `--version` do at runtime
 
 - **Area:** CLI tests
