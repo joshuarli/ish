@@ -26,28 +26,10 @@ won't-do decisions.
 ### ISH-75 · P1 · Add argument-aware in-process completion
 
 - **Area:** Completion
-- **Where:** `src/editor.rs:1429`, `src/editor.rs:1448`, `src/editor.rs:1469`, `src/complete.rs`, `src/builtin.rs`, `src/path.rs`, epsh lexer/parser interfaces, `docs/completion.md`, editor/integration/PTY tests, `benches/bench.rs`
-- **Problem:** Status: Deferred (potential blast radius). Deferral note: Deferred for now due to potential blast radius across the epsh inspection surface, completion hot path, and in-process Git metadata behavior. Revisit as a focused, benchmark-gated change.
-- **Recommendation:** Complete ish builtin options and operands, common command subcommands/options, and Git branches, tags, and remotes. Start with a finite native set, using builtin metadata as the source of truth where possible. Derive the command and argument position from reusable epsh lexical/syntax information instead of expanding `shell_tokens`, `split_whitespace`, and ad hoc command-position heuristics. Add a bounded tolerant inspection API in epsh if incomplete input requires one; do not build a second parser or evaluate the line. Read Git metadata in-process with explicit worktree/common-dir, loose/packed-ref, invalidation, and resource-bound behavior. Acceptance: Tests cover incomplete quotes, escapes, assignments, redirections, command lists/pipelines, aliases, supported wrappers, mid-line insertion, option arguments, and `--`. Suggestions preserve quoting and operand bytes, remain aligned with dispatch restrictions, and never execute substitutions. Git fixtures cover worktrees and changed refs without stale suggestions. Preserve existing path/host matching and ordering contracts unless an intentional change is documented. Benchmark cold/warm completion and large candidate sets; no subprocess-per-keystroke behavior, plugin ecosystem, or general completion configuration language. Dependencies: Shared syntax inspection should also serve ISH-78 and syntax-aware editing in ISH-77.
-- **Fix with:** `single-source-of-truth`
-- **Effort:** M
-
-### ISH-77 · P1 · Improve line editing and autosuggestion acceptance
-
-- **Area:** Editor UX
-- **Where:** `src/line.rs`, `src/editor.rs:424`, `src/editor.rs:513`, `src/editor.rs:585`, `src/editor/tests.rs`, `src/input.rs`, `src/render.rs`, `tests/pty.rs`, `README.md`
-- **Problem:** Status: In progress (2026-11-09). Delivered: Ctrl+Right at the end of input accepts the next word of the history autosuggestion while Right still accepts the whole suggestion (`suggestion_word_accept_len`, editor key handling). Word movement is path-aware and stops at `/` separators. Bounded undo/redo (Ctrl+_ / Alt+R, 256-entry stacks) covers normal-mode typing/paste/Up-Down history recall and common edits; typing coalesces and navigation breaks groups. Input decoding recognizes Ctrl+`\`, `]`, `^`, and `_` bytes. Focused `line` and `editor` unit tests added; README documents bindings. Completion acceptance (unique, selected, or refiltered) and Ctrl+R acceptance each record one undo step and invalidate redo; previews and cancelled completions add none.
-- **Recommendation:** Remaining: Undo/redo grouping for alias expansion boundaries, multiline edits, cancelled pickers, quoting/path cursor movement cases, combining/wide/narrow/wrapped PTY coverage, and warm-path allocation/memory verification. Dependencies: Undo/redo can proceed independently; share syntax-aware movement work with ISH-75/78.
-- **Fix with:** `make-invalid-states-unrepresentable`
-- **Effort:** M
-
-### ISH-80 · P1 · Establish a terminal interoperability regression matrix
-
-- **Area:** Tests / terminal correctness
-- **Where:** `tests/pty.rs`, `tests/external_signals.rs`, `tests/login_shell.rs`, `docs/ptytest.md`, [docs/terminal-interop-matrix.md](docs/terminal-interop-matrix.md), `.github/workflows/ci.yml`, terminal integration documentation
-- **Problem:** Native-terminal behavior remains unverified beyond the recorded deterministic PTY cases. The specific signal-during-execution defects found by this review have their own implementation tickets below. Status: Deterministic PTY gaps addressed (2026-11-09); native/manual matrix remains a standing follow-up. Delivered: [docs/terminal-interop-matrix.md](docs/terminal-interop-matrix.md) separates deterministic PTY coverage from native/manual observations. Automated PTY coverage includes OSC 7, OSC 133 lifecycle (order/status, cancel/refusal, continuation, suspend/fg, redirection isolation), `ish -c` non-emission, bounded resize storms, bounded repeated stop/resume, single-command `/dev/tty` input (`converged_command_reads_from_dev_tty`), alt-screen sequence relay passthrough with shell responsiveness (`alternate_screen_sequences_pass_through_relay`), raw OSC 52 clipboard emission for `copy-scrollback` (`osc52_copy_scrollback_emits_base64_session_log`), and SIGHUP-at-prompt exit/restore (`shell_sighup_at_prompt_exits_and_restores_terminal`).
-- **Recommendation:** Complete the named native/manual observations and record failures separately from deterministic PTY evidence. Do not expand this into a new CI or generic smoke-test project. Remaining: Reproducible native/manual evidence for Ghostty, an independent terminal, SSH sessions, and tmux (prompt navigation/output boundaries, notification/completion behavior where supported), plus focused instrumentation/native runs for leaked descriptors/children, hung waits, lost input, terminal-mode restoration across native environments, and external child hangup/EOF edge cases. Unavailable native environments remain explicitly unverified, not passes. Dependencies: Acceptance gate for ISH-73/74 terminal behavior; retain as standing evidence, not a claim that PTY emulates real terminals completely.
-- **Fix with:** `test-audit`
+- **Where:** `src/editor.rs`, `src/complete.rs`, `src/builtin.rs`, epsh lexer interfaces, `docs/completion.md`, editor/PTY tests, `benches/bench.rs`
+- **Problem:** Completion only knows command names and paths. After `git checkout ` or an ish builtin option position, Tab offers paths, so branch names and builtin options must be typed in full. Status: deferred by the owner because the change touches the completion hot path and epsh inspection.
+- **Recommendation:** Complete Git branches and tags after Git subcommands that take a ref, and options for ish builtins using `src/builtin.rs` metadata as the source. Find the command and argument position from epsh lexical information, not new whitespace heuristics, and never evaluate the line. Read refs in-process (loose and packed, worktree-aware). Acceptance: tests for incomplete quotes, `--`, aliases and mid-line insertion; warm completion latency in `make bench` stays within its baseline. Out of scope: completion for arbitrary external commands.
+- **Fix with:** single-source-of-truth
 - **Effort:** M
 
 ### ISH-45 · P3 · Native macOS privileged ownership acceptance remains incomplete
@@ -59,31 +41,13 @@ won't-do decisions.
 - **Fix with:** none
 - **Effort:** S
 
-### ISH-78 · P3 · Add parser-aware highlighting and diagnostics
-
-- **Area:** Editor feedback
-- **Where:** `src/editor.rs`, `src/render.rs`, `src/dispatch.rs`, epsh lexer/parser interfaces, editor/PTY tests, `README.md`
-- **Problem:** Status: Planned (lower priority).
-- **Recommendation:** Extend command-existence coloring to shell words, quotes, operators, redirections, and unsupported/invalid syntax using the shared epsh inspection path. Distinguish incomplete input that legitimately needs continuation from a definite syntax/policy error. Validate commands at each command position rather than treating the entire line as one whitespace-delimited command. Keep the visual vocabulary fixed and small; no themes or configurable highlighter language. Acceptance: Highlighting and completion agree on spans and command positions for aliases, assignments, nested substitutions, multiline input, and supported operators. Inspection never evaluates substitutions, performs redirections, or mutates shell state; actual dispatch remains authoritative. Highlighted text cannot inject terminal controls. Snapshot/PTY coverage checks cursor geometry and Unicode/wrapping, and benchmarks quantify repaint/inspection cost. Dependencies: Reuse the tolerant lexical/syntax work from ISH-75 and integrate with ISH-77's edit model.
-- **Fix with:** `single-source-of-truth`
-- **Effort:** M
-
-### ISH-79 · P3 · Make interactive pickers consistent
-
-- **Area:** Interactive UX / focused reuse
-- **Where:** `src/editor.rs`, `src/mode.rs`, `src/render.rs`, `src/complete.rs`, history/directory-picker tests, `README.md`
-- **Problem:** Status: Planned (lower priority); does not include a captured-output browser. The original effort estimate was S–M.
-- **Recommendation:** Make Ctrl+R history search, Tab completion, and Ctrl+Backspace directory selection a coherent family: consistent acceptance/cancellation, keyboard navigation, filtering/paste behavior, empty states, and resizing. Retain useful domain differences such as completion's grid and directory selection's navigation purpose. Share small layout/input helpers only where that removes duplication; do not introduce a generic TUI framework or change `fdu`'s independent browser contract gratuitously. Acceptance: A documented key/behavior matrix and focused tests show that cancellation restores the intended original input, previews do not execute commands, selection remains stable as results change, and resize/paste/multiline cases leave no stale rows or displaced cursor. Memory remains bounded and existing rendering caches/buffer reuse are preserved. Output search/selection stays terminal-owned under ISH-74 rather than adding a fourth picker backed by capture storage. Dependencies: Coordinate with ISH-75/77/78; preserve intentional existing paste/cancellation contracts unless explicitly revised.
-- **Fix with:** `deduplicate`
-- **Effort:** M
-
-### ISH-82 · P3 · Give prereleases explicit version and revision identity
+### ISH-82 · P3 · `ish --version` does not identify the source revision
 
 - **Area:** Release metadata
-- **Where:** `Cargo.toml`, `src/main.rs`, `.github/workflows/release.yml`, `Makefile`, `README.md`, `docs/development.md`
-- **Problem:** Status: Planned (lower priority).
-- **Recommendation:** Define a lightweight development/prerelease version policy instead of leaving user-visible builds indefinitely identified only as `0.0.0`. Align package version, `ish -V`, release tags/names, and archive names, while retaining a source revision identifier for exact bug reports. Do not imply a stable API/behavior guarantee before one is intended, or turn this into a new release-management subsystem. Acceptance: A produced artifact can be traced unambiguously to its source revision and declared version. Local development builds and tagged prereleases report their identity consistently. Verify release metadata without weakening the existing verified-bytes, panic-diagnostic, static-Linux, or native-macOS release requirements. Dependencies: Coordinate published license metadata with the root MIT license; preserve ISH-42's release contract.
-- **Fix with:** `single-source-of-truth`
+- **Where:** `src/main.rs`, `build.rs` or Makefile release flags, `tests/cli_help.rs`
+- **Problem:** `ish --version` prints `ish 0.0.0` for every build, so a bug report cannot say which revision it came from.
+- **Recommendation:** Append the source commit (short hash, plus `-dirty` when applicable) to the version output, e.g. `ish 0.0.0 (abc1234)`, embedded at build time with a fallback when Git is unavailable. Do not add a versioning policy or change release naming.
+- **Fix with:** none
 - **Effort:** S
 
 ### ISH-92 · P3 · Quick native copy test asserts no progress output, which a slow host breaks (was DSLP-39)
@@ -104,8 +68,6 @@ won't-do decisions.
 - **Fix with:** none
 - **Effort:** S
 
-## Won't do
-
 ### ISH-95 · P3 · Terminal version output omits the owned maintainer footer
 
 - **Area:** Owned-tool CLI
@@ -114,6 +76,8 @@ won't-do decisions.
 - **Recommendation:** Implement both `--version` and the `version` subcommand. Show the same maintainer footer once in both terminal responses. Preserve the existing redirected and structured version formats. Keep `-v` as an alias only where it already means version, and preserve verbose or other meanings elsewhere. Test both required forms on a PTY and under capture.
 - **Fix with:** none
 - **Effort:** S
+
+## Won't do
 
 ### ISH-60 · P4 · Journaled retirement makes large flat EXDEV moves take minutes
 
@@ -132,6 +96,16 @@ won't-do decisions.
 - **Recommendation:** Preserve the owner decision.
 - **Fix with:** none
 - **Effort:** S
+
+### ISH-78 · P4 · Add parser-aware highlighting and diagnostics
+
+- **Area:** Editor feedback
+- **Where:** `src/editor.rs`, `src/render.rs`, `src/dispatch.rs`, epsh lexer/parser interfaces, editor/PTY tests, `README.md`
+- **Problem:** Only the command word is colored; quotes, operators, redirections, and unsupported syntax get no feedback until Enter.
+- **Recommendation:** Reuse the epsh inspection added for argument-aware completion to color words, quotes, operators and redirections, and mark syntax `dispatch::plan()` will refuse. Inspection never evaluates or mutates state; dispatch stays authoritative. Keep a small fixed color set.
+- **Fix with:** `single-source-of-truth`
+- **Effort:** M
+- **Blocked by:** ISH-75
 
 ### ISH-89 · P4 · Nested denv sessions lose project restoration provenance
 
