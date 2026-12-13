@@ -2554,6 +2554,35 @@ fn tab_completion_files() {
     );
 }
 
+fn completed_line(sh: &PtyShell, typed: &str) -> String {
+    sh.type_str(typed);
+    sh.tab();
+    sh.wait_for_quiescence(300);
+    sh.ctrl_a();
+    sh.type_str("echo ");
+    sh.enter();
+    PtyShell::strip_ansi(&sh.wait_for_prompt_after_line_advance(2000))
+}
+
+#[test]
+fn tab_completion_offers_git_refs_and_builtin_options() {
+    let id = "0123456789abcdef0123456789abcdef01234567";
+    let sh = PtyShell::spawn_with_opts(
+        &[
+            ("repo/.git/HEAD", "ref: refs/heads/main\n"),
+            ("repo/.git/refs/heads/main", id),
+            ("repo/.git/refs/heads/feature/login", id),
+            ("repo/feather.txt", ""),
+        ],
+        &[],
+    );
+    sh.run_command("cd repo");
+    let text = completed_line(&sh, "git switch fe");
+    assert!(text.contains("git switch feature/login"), "expected the branch: {text:?}");
+    let text = completed_line(&sh, "cp --rep");
+    assert!(text.contains("cp --replace"), "expected the cp option: {text:?}");
+}
+
 #[test]
 fn tab_completion_shows_grid() {
     let sh = PtyShell::spawn_with_opts(&[("aaa.txt", ""), ("aab.txt", ""), ("aac.txt", "")], &[]);

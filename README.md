@@ -47,7 +47,7 @@ last command status. A red `*` marks a dirty `denv` environment.
 |---|---|
 | Up / Down | Move through wrapped input; search history at the input boundary |
 | Ctrl+R | Search history |
-| Tab | Complete commands, hosts, files, or directories |
+| Tab | Complete commands, hosts, files, directories, Git refs, or builtin options |
 | Ctrl+A / Ctrl+E | Move to the start / end of the line |
 | Ctrl+W / Ctrl+Delete | Delete the previous word |
 | Alt+D | Delete the next word |
