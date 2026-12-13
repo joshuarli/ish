@@ -3544,12 +3544,12 @@ fn l_tilde_subdir() {
 #[test]
 fn unset_variable() {
     let sh = PtyShell::spawn();
-    sh.run_command("set TMPVAR abc");
+    sh.run_command("set TMPVAR unset-marker-value");
     sh.run_command("unset TMPVAR");
-    let out = sh.run_command("echo $TMPVAR");
+    let out = sh.run_command("echo \"[$TMPVAR]\"");
     let text = PtyShell::strip_ansi(&out);
-    // After unset, $TMPVAR should expand to empty
-    assert!(!text.contains("abc"), "variable should be unset: {text:?}");
+    assert!(text.contains("[]"), "variable should expand to empty: {text:?}");
+    assert!(!text.contains("unset-marker-value"), "variable should be unset: {text:?}");
 }
 
 #[test]
