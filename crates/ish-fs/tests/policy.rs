@@ -175,6 +175,28 @@ fn into_holds_a_final_symlink_to_its_directory() {
 }
 
 #[test]
+fn exact_target_appends_into_a_final_symlink_to_a_directory() {
+    let fixture = Fixture::new();
+    std::fs::create_dir(fixture.cwd.join("real-output")).expect("create resolved output directory");
+    symlink("real-output", fixture.cwd.join("output-link")).expect("link output directory");
+    std::fs::create_dir(fixture.cwd.join("tree")).expect("create source directory");
+    std::fs::write(fixture.cwd.join("tree/leaf"), b"leaf").expect("write source leaf");
+
+    for destination in ["output-link", "output-link/"] {
+        let request = fixture.request(
+            Operation::Move,
+            Operands::Exact { source: "tree/".into(), destination: destination.into() },
+            Options::default(),
+        );
+
+        assert_eq!(fixture.run(&request).status(), 0, "destination {destination:?}");
+        assert_eq!(std::fs::read(fixture.cwd.join("real-output/tree/leaf")).expect("read moved leaf"), b"leaf");
+        assert_eq!(std::fs::read_link(fixture.cwd.join("output-link")).expect("read output directory link"), PathBuf::from("real-output"));
+        std::fs::rename(fixture.cwd.join("real-output/tree"), fixture.cwd.join("tree")).expect("restore source");
+    }
+}
+
+#[test]
 fn intermediate_parent_symlinks_resolve_and_into_stays_anchored_after_swap() {
     let fixture = Fixture::new();
     std::fs::create_dir(fixture.cwd.join("real-source")).expect("create source directory");
