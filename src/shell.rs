@@ -729,9 +729,22 @@ fn change_directory_path(target: &Path, shell: &mut Shell) -> i32 {
     }
 
     let old_cwd = shell.epsh.cwd().to_path_buf();
-    let new_cwd = std::env::current_dir().unwrap_or_default();
+    let new_cwd = match cwd_after_chdir(&old_cwd, target) {
+        Ok(new_cwd) => new_cwd,
+        Err(e) => {
+            report!("ish: cd: {}: {e}", target.display());
+            let _ = std::env::set_current_dir(&old_cwd);
+            return 1;
+        }
+    };
     sync_cwd_change(shell, &old_cwd, new_cwd);
     0
+}
+
+// macOS privacy controls can make getcwd fail with EPERM in a directory that
+// chdir entered, such as the iCloud Drive root; realpath of the full path still works.
+fn cwd_after_chdir(old_cwd: &Path, target: &Path) -> std::io::Result<std::path::PathBuf> {
+    std::env::current_dir().or_else(|_| std::fs::canonicalize(old_cwd.join(target)))
 }
 
 fn push_dir_stack(dir_stack: &mut Vec<String>) {
