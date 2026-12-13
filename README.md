@@ -92,7 +92,7 @@ Background jobs (`&`), control flow, subshells, brace groups, functions,
 | `alias [name [command...]]` | Define or list aliases |
 | `history [reset]` | List or clear saved history |
 | `z [query]` | Jump to a frequently used directory |
-| `l [path...]` / `ll [path...]` | List files; `ll` includes hidden files |
+| `l [path...]` / `ll [path...]` | List files; `ll` includes hidden files. On macOS, a folder blocked by privacy controls explains how to grant Full Disk Access |
 | `c` | Clear the screen |
 | `w`, `which`, `type` | Locate a command or alias |
 | `cp` / `mv` | Copy or move files and directories in the shell process |
