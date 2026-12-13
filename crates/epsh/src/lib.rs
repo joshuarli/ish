@@ -49,6 +49,8 @@ pub mod expand;
 pub mod glob;
 /// Shell lexer that converts source text into tokens and shell words.
 pub mod lexer;
+/// Allocation-free token boundaries for editors: [`scan::Scanner`].
+pub mod scan;
 /// Recursive-descent parser producing [`ast::Program`].
 pub mod parser;
 mod redirect;
