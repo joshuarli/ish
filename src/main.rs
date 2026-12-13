@@ -65,7 +65,7 @@ fn parse_args() -> Args {
     match parse(std::env::args_os().skip(1)) {
         Ok(Parsed::Run(args)) => args,
         Ok(Parsed::Help) => { print_help(); std::process::exit(0); }
-        Ok(Parsed::Version) => { println!("ish {}", env!("CARGO_PKG_VERSION")); std::process::exit(0); }
+        Ok(Parsed::Version) => { println!("{}", version_line()); std::process::exit(0); }
         Err(error) => {
             report!("{error}");
             if error == "ish: this shell is interactive-only and does not run scripts" {
@@ -73,6 +73,13 @@ fn parse_args() -> Args {
             }
             std::process::exit(1);
         }
+    }
+}
+
+fn version_line() -> String {
+    match option_env!("ISH_REVISION") {
+        Some(revision) => format!("ish {} ({revision})", env!("CARGO_PKG_VERSION")),
+        None => format!("ish {}", env!("CARGO_PKG_VERSION")),
     }
 }
 

@@ -41,15 +41,6 @@ won't-do decisions.
 - **Fix with:** none
 - **Effort:** S
 
-### ISH-82 · P3 · `ish --version` does not identify the source revision
-
-- **Area:** Release metadata
-- **Where:** `src/main.rs`, `build.rs` or Makefile release flags, `tests/cli_help.rs`
-- **Problem:** `ish --version` prints `ish 0.0.0` for every build, so a bug report cannot say which revision it came from.
-- **Recommendation:** Append the source commit (short hash, plus `-dirty` when applicable) to the version output, e.g. `ish 0.0.0 (abc1234)`, embedded at build time with a fallback when Git is unavailable. Do not add a versioning policy or change release naming.
-- **Fix with:** none
-- **Effort:** S
-
 ### ISH-95 · P3 · Terminal version output omits the owned maintainer footer
 
 - **Area:** Owned-tool CLI
