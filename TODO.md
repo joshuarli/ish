@@ -23,15 +23,6 @@ won't-do decisions.
 
 ## Open implementation tickets
 
-### ISH-75 · P1 · Add argument-aware in-process completion
-
-- **Area:** Completion
-- **Where:** `src/editor.rs`, `src/complete.rs`, `src/builtin.rs`, epsh lexer interfaces, `docs/completion.md`, editor/PTY tests, `benches/bench.rs`
-- **Problem:** Completion only knows command names and paths. After `git checkout ` or an ish builtin option position, Tab offers paths, so branch names and builtin options must be typed in full. Status: deferred by the owner because the change touches the completion hot path and epsh inspection.
-- **Recommendation:** Complete Git branches and tags after Git subcommands that take a ref, and options for ish builtins using `src/builtin.rs` metadata as the source. Find the command and argument position from epsh lexical information, not new whitespace heuristics, and never evaluate the line. Read refs in-process (loose and packed, worktree-aware). Acceptance: tests for incomplete quotes, `--`, aliases and mid-line insertion; warm completion latency in `make bench` stays within its baseline. Out of scope: completion for arbitrary external commands.
-- **Fix with:** single-source-of-truth
-- **Effort:** M
-
 ### ISH-45 · P3 · Native macOS privileged ownership acceptance remains incomplete
 
 - **Area:** Tests
@@ -78,7 +69,6 @@ won't-do decisions.
 - **Recommendation:** Reuse the epsh inspection added for argument-aware completion to color words, quotes, operators and redirections, and mark syntax `dispatch::plan()` will refuse. Inspection never evaluates or mutates state; dispatch stays authoritative. Keep a small fixed color set.
 - **Fix with:** `single-source-of-truth`
 - **Effort:** M
-- **Blocked by:** ISH-75
 
 ### ISH-89 · P4 · Nested denv sessions lose project restoration provenance
 

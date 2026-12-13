@@ -235,12 +235,12 @@ fn shorten_pwd_into(pwd: &str, home: &str, out: &mut String) {
 
 // -- Git helpers --
 
-struct GitLocation {
+pub(crate) struct GitLocation {
     root: PathBuf,
-    git_dir: PathBuf,
+    pub(crate) git_dir: PathBuf,
 }
 
-fn find_git_dir(
+pub(crate) fn find_git_dir(
     start: &Path,
     ceiling: Option<&Path>,
     mut checked_markers: Option<&mut Vec<PathBuf>>,
