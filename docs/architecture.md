@@ -106,11 +106,17 @@ do not establish the command-running behavior.
 ## Terminal integration
 
 ish emits OSC 7 before prompts and OSC 133 at prompt/input, execution, and
-completion boundaries. Cancellation, refusal, continuation, suspension, and
-`fg` have distinct transitions. Repaints/resizes do not emit new prompt markers.
+completion boundaries. It reports program status with OSC 7501 (`app=ish`) as
+natural: `idle` at each prompt after the OSC 133 prompt marker and `working`
+when an accepted command starts executing. Cancelled or refused input never
+reports `working`. Cancellation, refusal, continuation, suspension, and `fg`
+have distinct transitions. Repaints/resizes do not emit new prompt markers.
 Markers stay on the interactive terminal stream rather than redirected output
-or `-c` execution. [The terminal matrix](terminal-interop-matrix.md)
-separates byte-level PTY assertions from native-terminal observations.
+or `-c` execution. ish does not emit OSC 7577; it passes an inherited
+`OSC7577_TOKEN` through the imported environment and child environment
+unchanged so programs it launches can report their own resume commands. [The
+terminal matrix](terminal-interop-matrix.md) separates byte-level PTY assertions
+from native-terminal observations.
 
 ## Filesystem operation boundaries
 

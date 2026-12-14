@@ -14,7 +14,7 @@ def run(binary, label, index):
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
     def controlling(): fcntl.ioctl(0, termios.TIOCSCTTY, 0)
     environment = os.environ.copy()
-    environment.update(HOME=str(home), USER='profile', PATH='/usr/bin:/bin', ISH_TEST_SUPPRESS_OSC133='1', TMPDIR=str(scratch))
+    environment.update(HOME=str(home), USER='profile', PATH='/usr/bin:/bin', ISH_TEST_SUPPRESS_OSC133='1', ISH_TEST_SUPPRESS_OSC7501='1', TMPDIR=str(scratch))
     started = time.monotonic_ns()
     child = subprocess.Popen([str(binary), '--no-config'], stdin=slave, stdout=slave, stderr=slave, cwd=home, env=environment, start_new_session=True, preexec_fn=controlling)
     os.close(slave)

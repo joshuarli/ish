@@ -199,6 +199,7 @@ pub(super) fn run(cli: crate::Args) {
                 let program = match plan {
                     dispatch::Plan::Builtin { name, args } => {
                         term::write_osc133_c();
+                        term::write_osc7501_working();
                         let quit = if builtin::replaces_last_output(name) {
                             let buffer = std::mem::take(&mut shell.last_output);
                             let (quit, session) = capture_output(buffer, false, || {
@@ -245,6 +246,7 @@ pub(super) fn run(cli: crate::Args) {
                 }
                 let (outcome, mut session) = capture_output(buffer, converged, || {
                     term::write_osc133_c();
+                    term::write_osc7501_working();
                     let outcome = shell.epsh.run_program_outcome(&program);
                     if occupied {
                         continue_occupied_foreground(&mut shell.epsh, converged, outcome)
@@ -933,6 +935,7 @@ fn read_line_with_reader(shell: &mut Shell, reader: &mut InputReader) -> ReadRes
         shell.prompt_needs_line_start = false;
     }
     term::write_osc133_a();
+    term::write_osc7501_idle();
     let pwd = shell.epsh.vars().get("PWD").unwrap_or("");
     let dirty = shell.epsh.vars().get("__DENV_DIRTY") == Some("1");
     shell.prompt.render_into(&mut shell.prompt_buf, shell.last_status, pwd, dirty);

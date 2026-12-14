@@ -178,7 +178,10 @@ Ctrl+C interrupts foreground commands. Ctrl+Z suspends a foreground job, and
 
 When supported by your terminal, ish emits working-directory and command
 markers (OSC 7 and OSC 133) so the terminal can provide prompt navigation and
-command boundaries.
+command boundaries. It also reports Program Status (OSC 7501) as `app=ish`,
+`idle` at prompts and `working` while a command runs. ish passes an inherited
+`OSC7577_TOKEN` to child programs unchanged so they can send Program Resume
+(OSC 7577) reports; ish does not send resume reports itself.
 
 Terminal replies and reports are never typed into the line. ish reads input
 as escape sequences and ignores every sequence it has no key for: device and

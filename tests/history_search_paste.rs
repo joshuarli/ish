@@ -25,14 +25,16 @@ impl SearchShell {
         .env("USER", "testuser")
         .env("PWD", &home)
         .env("PATH", "/usr/bin:/bin")
-        .env("ISH_TEST_SUPPRESS_OSC133", "1");
+        .env("ISH_TEST_SUPPRESS_OSC133", "1")
+        .env("ISH_TEST_SUPPRESS_OSC7501", "1");
         let command = CommandSpec::new(common::ish_binary())
             .current_dir(&home)
             .env("HOME", &home)
             .env("USER", "testuser")
             .env("PWD", &home)
             .env("PATH", "/usr/bin:/bin")
-            .env("ISH_TEST_SUPPRESS_OSC133", "1");
+            .env("ISH_TEST_SUPPRESS_OSC133", "1")
+            .env("ISH_TEST_SUPPRESS_OSC7501", "1");
         let scenario = Scenario::new("history search paste")
             .unwrap()
             .command(command)

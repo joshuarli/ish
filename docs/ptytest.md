@@ -13,7 +13,9 @@ boundaries when testing denv trust invalidation. Avoid arbitrary settle sleeps.
 Terminal integration coverage and native/manual observations are tracked in
 [terminal-interop-matrix.md](terminal-interop-matrix.md). OSC 133 marker tests
 enable markers with `ISH_TEST_SUPPRESS_OSC133=0` and use a protocol profile
-that admits OSC 133 byte-level assertions.
+that admits OSC 133 byte-level assertions. OSC 7501 tests use the same pattern
+with `ISH_TEST_SUPPRESS_OSC7501=0`; both markers stay suppressed by default in
+the PTY harness.
 
 Normal exit and Ctrl+D tests verify that the represented terminal lifecycle is
 restored to its initial state. Cleanup after a failed test only prevents a

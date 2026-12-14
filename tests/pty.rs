@@ -194,7 +194,8 @@ impl PtyShell {
             .env("PWD", &cwd)
             .env("TMPDIR", &temp_path)
             .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-            .env("ISH_TEST_SUPPRESS_OSC133", "1");
+            .env("ISH_TEST_SUPPRESS_OSC133", "1")
+            .env("ISH_TEST_SUPPRESS_OSC7501", "1");
         for (key, value) in extra_env {
             command = command.env(key, value);
         }
@@ -209,7 +210,8 @@ impl PtyShell {
         .env("PWD", &cwd)
         .env("TMPDIR", &temp_path)
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        .env("ISH_TEST_SUPPRESS_OSC133", "1");
+        .env("ISH_TEST_SUPPRESS_OSC133", "1")
+        .env("ISH_TEST_SUPPRESS_OSC7501", "1");
         for (key, value) in extra_env {
             environment = environment.env(key, value);
         }
@@ -5376,6 +5378,18 @@ impl PtyShell {
         )
     }
 
+    fn spawn_with_osc_markers() -> Self {
+        let home = Self::build_home(&[], &[], |_| {});
+        Self::spawn_in_home_with_profile(
+            home,
+            &[("ISH_TEST_SUPPRESS_OSC133", "0"), ("ISH_TEST_SUPPRESS_OSC7501", "0")],
+            24,
+            80,
+            None,
+            ProtocolProfile::disabled(),
+        )
+    }
+
     fn raw_output_bytes(&self) -> Vec<u8> {
         let mut terminal = self.terminal.borrow_mut();
         let deadline = terminal.deadline(std::time::Duration::from_millis(200));
@@ -5394,13 +5408,13 @@ fn osc133_positions(raw: &[u8], marker: &[u8]) -> Vec<usize> {
     positions
 }
 
-fn assert_osc133_order(raw: &[u8], markers: &[&[u8]]) {
+fn assert_marker_order(raw: &[u8], markers: &[&[u8]]) {
     let mut last = 0usize;
     for marker in markers {
         let pos = raw[last..]
             .windows(marker.len())
             .position(|w| w == *marker)
-            .unwrap_or_else(|| panic!("missing OSC 133 marker {:?} after offset {last} in {:?}", String::from_utf8_lossy(marker), String::from_utf8_lossy(raw)));
+            .unwrap_or_else(|| panic!("missing marker {:?} after offset {last} in {:?}", String::from_utf8_lossy(marker), String::from_utf8_lossy(raw)));
         last += pos + marker.len();
     }
 }
@@ -5411,7 +5425,7 @@ fn osc133_marks_prompt_input_execution_and_completion() {
     let out = sh.run_command("true");
     assert!(clean(&out).contains("$ "), "{out:?}");
     let raw = sh.raw_output_bytes();
-    assert_osc133_order(&raw, &[b"\x1b]133;A\x07", b"\x1b]133;B\x07", b"\x1b]133;C\x07", b"\x1b]133;D;0\x07"]);
+    assert_marker_order(&raw, &[b"\x1b]133;A\x07", b"\x1b]133;B\x07", b"\x1b]133;C\x07", b"\x1b]133;D;0\x07"]);
     let d0 = osc133_positions(&raw, b"\x1b]133;D;0\x07");
     assert!(!d0.is_empty(), "missing D;0 in {:?}", String::from_utf8_lossy(&raw));
 }
@@ -5526,6 +5540,69 @@ fn osc133_suspended_job_and_fg_emit_completion_markers() {
 }
 
 #[test]
+fn osc7501_marks_prompt_idle_and_command_working() {
+    let sh = PtyShell::spawn_with_osc_markers();
+    let out = sh.run_command("true");
+    assert!(clean(&out).contains("$ "), "{out:?}");
+    let raw = sh.raw_output_bytes();
+    assert_marker_order(&raw, &[
+        b"\x1b]133;A\x07",
+        b"\x1b]7501;state=idle:app=ish\x07",
+        b"\x1b]133;C\x07",
+        b"\x1b]7501;state=working:app=ish\x07",
+        b"\x1b]133;D;0\x07",
+        b"\x1b]133;A\x07",
+        b"\x1b]7501;state=idle:app=ish\x07",
+    ]);
+}
+
+#[test]
+fn osc7501_cancelled_and_refused_input_stays_idle_without_working() {
+    let sh = PtyShell::spawn_with_osc_markers();
+    sh.type_str("echo nope");
+    sh.ctrl_c();
+    let _ = sh.read_timeout(500);
+    let out = sh.run_command("source /etc/profile");
+    assert!(clean(&out).contains("ish:"), "{out:?}");
+    let raw = sh.raw_output_bytes();
+    assert_eq!(
+        osc133_positions(&raw, b"\x1b]7501;state=working:app=ish\x07").len(),
+        0,
+        "cancelled and refused input must not report working: {:?}",
+        String::from_utf8_lossy(&raw)
+    );
+    assert!(!osc133_positions(&raw, b"\x1b]7501;state=idle:app=ish\x07").is_empty(), "{:?}", String::from_utf8_lossy(&raw));
+}
+
+#[test]
+fn osc7501_redirected_output_keeps_marker_off_command_file() {
+    let sh = PtyShell::spawn_with_osc_markers();
+    sh.run_command("echo hi >out.txt");
+    let raw = sh.raw_output_bytes();
+    assert!(!osc133_positions(&raw, b"\x1b]7501;state=working:app=ish\x07").is_empty(), "{:?}", String::from_utf8_lossy(&raw));
+    let content = std::fs::read(sh.home_path().join("out.txt")).unwrap();
+    assert_eq!(content, b"hi\n");
+    assert!(!content.windows(b"\x1b]7501;".len()).any(|w| w == b"\x1b]7501;"), "markers leaked into redirected output: {:?}", String::from_utf8_lossy(&content));
+}
+
+#[test]
+fn osc7577_token_passes_to_children_without_reporting() {
+    let token = "dummy-token-replace-me";
+    let sh = PtyShell::spawn_with_setup(&[], &[], &[("OSC7577_TOKEN", token)], 24, 80, None, |_| {});
+    let out = sh.run_command("/bin/sh -c 'printf %s \"$OSC7577_TOKEN\"'");
+    assert!(clean(&out).contains(token), "{out:?}");
+    let raw = sh.raw_output_bytes();
+    assert!(!raw.windows(b"\x1b]7577;".len()).any(|w| w == b"\x1b]7577;"), "ish must not emit OSC 7577 reports: {:?}", String::from_utf8_lossy(&raw));
+    let output = std::process::Command::new(ish_binary())
+        .args(["-c", "printf %s \"$OSC7577_TOKEN\""])
+        .env("OSC7577_TOKEN", token)
+        .output()
+        .expect("run ish -c");
+    assert!(output.status.success());
+    assert_eq!(output.stdout, token.as_bytes());
+}
+
+#[test]
 fn command_mode_emits_no_osc_markers() {
     let output = std::process::Command::new(ish_binary())
         .args(["-c", "echo hi"])
@@ -5536,6 +5613,8 @@ fn command_mode_emits_no_osc_markers() {
     combined.extend_from_slice(&output.stderr);
     assert!(!combined.windows(b"\x1b]133;".len()).any(|w| w == b"\x1b]133;"), "ish -c must not emit OSC 133: {:?}", String::from_utf8_lossy(&combined));
     assert!(!combined.windows(b"\x1b]7;".len()).any(|w| w == b"\x1b]7;"), "ish -c must not emit OSC 7: {:?}", String::from_utf8_lossy(&combined));
+    assert!(!combined.windows(b"\x1b]7501;".len()).any(|w| w == b"\x1b]7501;"), "ish -c must not emit OSC 7501: {:?}", String::from_utf8_lossy(&combined));
+    assert!(!combined.windows(b"\x1b]7577;".len()).any(|w| w == b"\x1b]7577;"), "ish -c must not emit OSC 7577: {:?}", String::from_utf8_lossy(&combined));
 }
 
 #[test]

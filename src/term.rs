@@ -149,6 +149,25 @@ fn write_osc133(kind: &str, status: Option<i32>) {
     let _ = stdout.flush();
 }
 
+pub fn write_osc7501_idle() { write_osc7501("idle"); }
+pub fn write_osc7501_working() { write_osc7501("working"); }
+
+fn write_osc7501(state: &str) {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ENABLED.get_or_init(|| {
+        std::env::var_os("ISH_TEST_SUPPRESS_OSC7501").as_deref() != Some(std::ffi::OsStr::new("1"))
+    }) {
+        return;
+    }
+    use std::io::{IsTerminal, Write as _};
+    let mut stdout = std::io::stdout().lock();
+    if !stdout.is_terminal() {
+        return;
+    }
+    let _ = write!(stdout, "\x1b]7501;state={state}:app=ish\x07");
+    let _ = stdout.flush();
+}
+
 pub fn save_termios() -> io::Result<Termios> {
     let stdin = stdin();
     Ok(rustix::termios::tcgetattr(stdin)?)
