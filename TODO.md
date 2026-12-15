@@ -37,7 +37,7 @@ won't-do decisions.
 - **Area:** Owned-tool CLI
 - **Where:** `src/main.rs`; `tests/cli_help.rs`; `65b8f55756d1`; https://github.com/joshuarli/usr/blob/d90ae42ca55055ff4a665b861168ac77ee87feb9/dotfiles/base/.agents/standards/design-cli.md#owned-tools
 - **Problem:** The provenance-verified macOS installation returned success for `ish --version` with stdout on a pseudoterminal. Its version response lacked the exact owned maintainer line. The redirected response also had no footer. Terminal version output is a support discovery path.
-- **Recommendation:** Implement both `--version` and the `version` subcommand. Show the same maintainer footer once in both terminal responses. Preserve the existing redirected and structured version formats. Keep `-v` as an alias only where it already means version, and preserve verbose or other meanings elsewhere. Test both required forms on a PTY and under capture.
+- **Recommendation:** Append the existing maintainer footer once to `-V` and `--version` output. Preserve the version/revision line and the existing help footer. Test both flags on a PTY and under capture.
 - **Fix with:** none
 - **Effort:** S
 
@@ -64,7 +64,7 @@ won't-do decisions.
 ### ISH-89 · P4 · Nested denv sessions lose project restoration provenance
 
 - **Area:** Data
-- **Where:** `src/denv.rs:143`, `src/denv.rs:227`, `src/denv.rs:306`, `src/denv.rs:322`.
+- **Where:** `src/denv.rs:143`, `src/denv.rs:227`, `src/denv.rs:272`, `src/denv.rs:323`, `src/denv.rs:394`, `src/denv.rs:462`.
 - **Problem:** `init` replaces the inherited record ID, then the inherited `__DENV_STATE` can satisfy the refresh fast path without an active restoration record. A real-API probe approves `.env` changing a value from `baseline` to `project`, starts a child shell with the parent's exported environment, then leaves the project. The child retains `project` while clearing `__DENV_DIR`; the original shell restores `baseline`. The state/provenance mismatch is demonstrated; nested-shell inheritance semantics are not settled by the existing accepted RFCs. Status: Won't do for now (deferred). Reason: Denv-related work is deferred for now. Nested-shell inheritance semantics are unsettled and do not warrant a design decision at present. Do not reopen denv introspection or history-privacy features. Revisit only with a fresh owner decision. Effort has not been estimated; M is provisional.
 - **Recommendation:** Revisit only with a fresh owner decision on nested-shell inheritance semantics; do not reopen denv introspection or history-privacy features.
 - **Fix with:** none
