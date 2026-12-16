@@ -23,7 +23,9 @@ defaults:
 jobs:
   macos:
     name: Lint and test (macOS)
-    runs-on: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/master' && 'smol-macos-arm64-xcode27' || 'xcode-27' }}
+    # Hosted while the owned macOS 27 guest denies process enumeration
+    # (sysctl EPERM breaks the process_picker pty tests there).
+    runs-on: xcode-27
     timeout-minutes: 30
     permissions:
       contents: read
