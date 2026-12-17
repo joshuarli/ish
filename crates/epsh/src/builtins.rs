@@ -176,6 +176,7 @@ impl Shell {
             "trap" => Some(self.builtin_trap(args)),
             "kill" => Some(self.builtin_kill(args)),
             "umask" => Some(self.builtin_umask(args)),
+            "ulimit" => Some(self.builtin_ulimit(args)),
             "getopts" => Some(self.builtin_getopts(args)),
             "printf" => Some(self.builtin_printf(args)),
             _ => None,
@@ -989,6 +990,63 @@ impl Shell {
         }
     }
 
+    fn builtin_ulimit(&self, args: &[String]) -> ExitStatus {
+        let mut soft = false;
+        let mut hard = false;
+        let mut limit = sys::Limit::FileSize;
+        let mut value = None;
+        for arg in &args[1..] {
+            if let Some(flags) = arg.strip_prefix('-').filter(|f| !f.is_empty()) {
+                for flag in flags.chars() {
+                    match flag {
+                        'S' => soft = true,
+                        'H' => hard = true,
+                        _ => match sys::Limit::from_flag(flag) {
+                            Some(l) => limit = l,
+                            None => {
+                                self.err_msg(&format!("ulimit: -{flag}: invalid option"));
+                                return ExitStatus::MISUSE;
+                            }
+                        },
+                    }
+                }
+            } else if value.is_some() {
+                self.err_msg("ulimit: too many arguments");
+                return ExitStatus::MISUSE;
+            } else {
+                value = Some(arg.as_str());
+            }
+        }
+        let Some(value) = value else {
+            let (current, maximum) = sys::get_limit(limit);
+            let shown = if hard && !soft { maximum } else { current };
+            match shown {
+                Some(n) => self.write_out(&format!("{}\n", n / limit.unit())),
+                None => self.write_out("unlimited\n"),
+            }
+            return ExitStatus::SUCCESS;
+        };
+        let new = if value == "unlimited" {
+            None
+        } else {
+            match value.parse::<u64>().ok().and_then(|n| n.checked_mul(limit.unit())) {
+                Some(n) => Some(n),
+                None => {
+                    self.err_msg(&format!("ulimit: {value}: bad number"));
+                    return ExitStatus::FAILURE;
+                }
+            }
+        };
+        let (set_soft, set_hard) = if soft || hard { (soft, hard) } else { (true, true) };
+        match sys::set_limit(limit, set_soft.then_some(new), set_hard.then_some(new)) {
+            Ok(()) => ExitStatus::SUCCESS,
+            Err(e) => {
+                self.err_msg(&format!("ulimit: {e}"));
+                ExitStatus::FAILURE
+            }
+        }
+    }
+
     fn builtin_getopts(&mut self, args: &[String]) -> ExitStatus {
         if args.len() < 3 {
             self.err_msg("getopts: usage: getopts optstring name [arg ...]");
@@ -1283,7 +1341,7 @@ fn is_exit_signal_specifier(specifier: &str) -> bool {
 pub const BUILTIN_NAMES: &[&str] = &[
     ":", "true", "false", "echo", "printf", "cd", "pwd", "exit", "return", "break", "continue",
     "export", "readonly", "unset", "set", "shift", "eval", ".", "source", "test", "[", "read",
-    "local", "exec", "command", "type", "wait", "trap", "kill", "umask", "getopts",
+    "local", "exec", "command", "type", "wait", "trap", "kill", "umask", "ulimit", "getopts",
 ];
 
 /// Check if a command name is a shell builtin.
