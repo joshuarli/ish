@@ -16,6 +16,22 @@ fn command_mode_runs_the_string() {
 }
 
 #[test]
+fn command_mode_ulimit_changes_and_inherits_limits() {
+    let output = ish().args(["-c", "ulimit -n 1024; ulimit -n; sh -c 'ulimit -n'"])
+        .output().expect("run ish -c");
+    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, b"1024\n1024\n");
+}
+
+#[test]
+fn command_mode_ulimit_raises_the_soft_limit_within_the_hard_limit() {
+    let output = ish().args(["-c", "ulimit -S -n 512; ulimit -n; ulimit -S -n 1024; ulimit -n; sh -c 'ulimit -n'"])
+        .output().expect("run ish -c");
+    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, b"512\n1024\n1024\n");
+}
+
+#[test]
 fn command_mode_runs_control_flow_and_functions_in_process() {
     let output = ish()
         .args([

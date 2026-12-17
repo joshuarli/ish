@@ -182,6 +182,78 @@ pub fn umask(mask: u32) -> u32 {
     previous_mask
 }
 
+/// A resource limit the `ulimit` builtin reads and sets.
+#[derive(Clone, Copy)]
+pub enum Limit {
+    CoreSize,
+    DataSize,
+    FileSize,
+    OpenFiles,
+    StackSize,
+    CpuTime,
+    Processes,
+    AddressSpace,
+}
+
+impl Limit {
+    pub fn from_flag(flag: char) -> Option<Self> {
+        Some(match flag {
+            'c' => Self::CoreSize,
+            'd' => Self::DataSize,
+            'f' => Self::FileSize,
+            'n' => Self::OpenFiles,
+            's' => Self::StackSize,
+            't' => Self::CpuTime,
+            'u' => Self::Processes,
+            'v' => Self::AddressSpace,
+            _ => return None,
+        })
+    }
+
+    /// Bytes or units per displayed unit, as in dash: 512-byte blocks for
+    /// core and file sizes, KiB for memory sizes.
+    pub fn unit(self) -> u64 {
+        match self {
+            Self::CoreSize | Self::FileSize => 512,
+            Self::DataSize | Self::StackSize | Self::AddressSpace => 1024,
+            Self::OpenFiles | Self::CpuTime | Self::Processes => 1,
+        }
+    }
+
+    fn resource(self) -> rustix::process::Resource {
+        use rustix::process::Resource;
+        match self {
+            Self::CoreSize => Resource::Core,
+            Self::DataSize => Resource::Data,
+            Self::FileSize => Resource::Fsize,
+            Self::OpenFiles => Resource::Nofile,
+            Self::StackSize => Resource::Stack,
+            Self::CpuTime => Resource::Cpu,
+            Self::Processes => Resource::Nproc,
+            Self::AddressSpace => Resource::As,
+        }
+    }
+}
+
+/// The (soft, hard) limit; `None` is unlimited.
+pub fn get_limit(limit: Limit) -> (Option<u64>, Option<u64>) {
+    let r = rustix::process::getrlimit(limit.resource());
+    (r.current, r.maximum)
+}
+
+/// Set the soft and/or hard limit; an outer `None` keeps that side unchanged.
+pub fn set_limit(limit: Limit, soft: Option<Option<u64>>, hard: Option<Option<u64>>) -> std::io::Result<()> {
+    let mut r = rustix::process::getrlimit(limit.resource());
+    if let Some(h) = hard {
+        r.maximum = h;
+    }
+    if let Some(s) = soft {
+        r.current = s;
+    }
+    rustix::process::setrlimit(limit.resource(), r)?;
+    Ok(())
+}
+
 /// Exit the process, flushing Rust's stdout first.
 /// The caller flushes stdout before calling so buffered output is not lost
 /// when fd 1 is a pipe (e.g. in command substitution or pipelines).
