@@ -1,5 +1,5 @@
 Prefix: ISH
-Next: 96
+Next: 97
 
 ## Accepted owner decisions
 
@@ -22,6 +22,15 @@ semantics; preserve that deferral. Preserve the remaining owner priorities and
 won't-do decisions.
 
 ## Open implementation tickets
+
+### ISH-96 · P1 · Reduce interactive deletion journal write amplification
+
+- **Area:** Filesystem
+- **Where:** `crates/fdu-delete`, `crates/fdu-posix/src/quarantine.rs`, `src/fdu_browser.rs`.
+- **Problem:** Normal `fdu` deletion still publishes one intent file per entry. On Linux each intent file is synced; files share namespace barriers but directory retirement still uses the single-entry protocol. The [Linux baseline](benches/fs/results-fdu-linux.md) separates worker time and UI bookkeeping and shows that bookkeeping changes alone cannot close the gap to native `rm`.
+- **Recommendation:** Establish a matched APFS baseline independently. Prototype on Linux a bounded, versioned, guarded per-parent batch record for `fdu`, containing the same observations and capture names; validate it before capturing anything. Preserve existing root, mount, exclusion and captured-object identity checks, private capture, no-replace restore, cancellation and accurate partial outcomes. Keep `cp`/`mv` unchanged. Treat any relaxation of ISH-32's durability contract as a separate owner decision, not an optimization flag. Keep old readers and fail closed on ambiguity. Require disposable process-interruption/recovery controls and paired native benchmarks before changing the default.
+- **Fix with:** none
+- **Effort:** L
 
 ## Won't do
 

@@ -415,7 +415,6 @@ impl Tree {
         };
         let removed_entries = descendant_entries.saturating_add(1);
         let mut current = Some(parent);
-        let mut lineage = Vec::new();
         while let Some(node) = current {
             let record = self.nodes.get(node.index())?;
             if record.apparent_bytes < apparent
@@ -424,7 +423,6 @@ impl Tree {
             {
                 return None;
             }
-            lineage.push(node);
             current = record.parent;
         }
         let mut child = self.record(id)?.first_child;
@@ -457,11 +455,16 @@ impl Tree {
             tombstoned = tombstoned.saturating_add(1);
             current = next;
         }
-        for node in lineage {
+        // Validate above before changing either state or totals. Tombstoning
+        // never rewrites the links, so replay the same parent chain without
+        // allocating a lineage vector for every removed file.
+        let mut current = Some(parent);
+        while let Some(node) = current {
             let record = &mut self.nodes[node.index()];
             record.apparent_bytes -= apparent;
             record.allocated_bytes -= allocated;
             record.descendant_entries -= removed_entries;
+            current = record.parent;
         }
         Some((apparent, allocated, tombstoned))
     }
@@ -744,6 +747,31 @@ mod tests {
         assert_eq!(tree.tombstone_subtree(directory), Some((0, 0, 0)));
         assert_eq!(tree.record(tree.root()).unwrap().allocated_bytes, 0);
         assert!(tree.children(directory).next().is_none());
+    }
+
+    #[test]
+    fn tombstone_keeps_subtree_and_totals_when_outer_ancestor_cannot_account() {
+        let mut tree = Tree::new(b"root", FileIdentity { device: 1, inode: 1 }, 1).unwrap();
+        let root = tree.root();
+        let directory = tree
+            .append(root, b"dir", EntryType::Directory, FileIdentity { device: 1, inode: 2 },
+                1, 0, 0, NodeStatus::Complete)
+            .unwrap();
+        assert!(tree.add_to_ancestors(root, 0, 0, 1));
+        let file = tree
+            .append(directory, b"file", EntryType::RegularFile, FileIdentity { device: 1, inode: 3 },
+                1, 7, 512, NodeStatus::Complete)
+            .unwrap();
+        assert!(tree.add_to_ancestors(directory, 7, 512, 1));
+        // Leave the inner directory valid but make the outer ancestor reject
+        // the subtraction. Nothing in the selected subtree should change.
+        tree.nodes[root.index()].allocated_bytes = 0;
+        assert_eq!(tree.tombstone_subtree(directory), None);
+        assert_eq!(tree.record(file).unwrap().state, NodeState::Complete);
+        assert_eq!(tree.record(directory).unwrap().state, NodeState::Complete);
+        assert_eq!(tree.record(directory).unwrap().allocated_bytes, 512);
+        assert_eq!(tree.record(root).unwrap().apparent_bytes, 7);
+        assert_eq!(tree.record(root).unwrap().descendant_entries, 2);
     }
 
     #[test]
