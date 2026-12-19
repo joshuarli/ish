@@ -47,9 +47,13 @@ fn append_to_root(tree: &mut Tree, name: &[u8], entry_type: EntryType, identity:
 
 fn try_run(root: &Path, tree: Tree, selected: &[NodeId]) -> Result<Vec<DeleteOutcome>, String> {
     let plan = create_plan(Arc::new(tree), selected).unwrap();
+    execute_plan(root, plan, false)
+}
+
+fn execute_plan(root: &Path, plan: fdu_delete::DeletionPlan, cancelled: bool) -> Result<Vec<DeleteOutcome>, String> {
     let (sender, receiver) = mpsc::sync_channel(64);
     let descriptor: OwnedFd = fs::File::open(root).unwrap().into();
-    execute(descriptor, plan, Arc::new(AtomicBool::new(false)), sender);
+    execute(descriptor, plan, Arc::new(AtomicBool::new(cancelled)), sender);
     let mut outcomes = Vec::new();
     for event in receiver {
         match event {
@@ -109,6 +113,62 @@ fn entry_replaced_after_indexing_is_restored_not_deleted() {
     assert_eq!(outcomes[0].kind, OutcomeKind::Changed);
     assert_eq!(fs::read(root.join("file")).unwrap(), b"replacement");
     assert_eq!(entries(root), ["file"]);
+}
+
+#[test]
+fn idle_tree_skips_replacements_size_changes_and_invalid_components() {
+    let scratch = Scratch::new("idle-changed");
+    let root = &scratch.0;
+    let mut tree = new_tree(root);
+    for name in ["file", "empty", "other"] {
+        fs::write(root.join(name), b"").unwrap();
+    }
+    let file = append_to_root(&mut tree, b"file", EntryType::RegularFile, identity(&root.join("file")));
+    let empty = append_to_root(&mut tree, b"empty", EntryType::RegularFile, identity(&root.join("empty")));
+    let invalid = append_to_root(&mut tree, b"./other", EntryType::RegularFile, identity(&root.join("other")));
+    let plan = create_plan(Arc::new(tree), &[file, empty, invalid]).unwrap().for_idle_tree();
+    fs::write(root.join("incoming"), b"").unwrap();
+    fs::rename(root.join("incoming"), root.join("file")).unwrap();
+    fs::write(root.join("empty"), b"new data").unwrap();
+    let outcomes = execute_plan(root, plan, false).unwrap();
+    assert_eq!(outcomes.len(), 3);
+    for outcome in outcomes {
+        assert_eq!(outcome.kind, if outcome.node == invalid { OutcomeKind::Failed } else { OutcomeKind::Changed });
+    }
+    assert_eq!(entries(root), ["empty", "file", "other"]);
+}
+
+#[test]
+fn idle_tree_respects_root_lock_and_preexisting_cancellation() {
+    use std::os::fd::AsFd;
+    let scratch = Scratch::new("idle-lock");
+    let root = &scratch.0;
+    fs::write(root.join("file"), b"").unwrap();
+    let mut tree = new_tree(root);
+    let file = append_to_root(&mut tree, b"file", EntryType::RegularFile, identity(&root.join("file")));
+    let tree = Arc::new(tree);
+    let plan = || create_plan(Arc::clone(&tree), &[file]).unwrap().for_idle_tree();
+    let fd = fs::File::open(root).unwrap();
+    let lock = fdu_posix::quarantine::Session::lock_clean_root(fd.as_fd()).unwrap();
+    assert!(execute_plan(root, plan(), false).unwrap_err().contains("another deletion"));
+    drop(lock);
+    let outcomes = execute_plan(root, plan(), true).unwrap();
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0].kind, OutcomeKind::Cancelled);
+    assert_eq!(entries(root), ["file"]);
+}
+
+#[test]
+fn idle_tree_recovers_existing_journal_and_requires_rescan() {
+    let scratch = Scratch::new("idle-recover");
+    let root = &scratch.0;
+    let workspace = workspace(root);
+    fs::write(workspace.join("3.intent"), intent(identity(root), &[], "gone")).unwrap();
+    fs::write(root.join("victim"), b"victim").unwrap();
+    let mut tree = new_tree(root);
+    let victim = append_to_root(&mut tree, b"victim", EntryType::RegularFile, identity(&root.join("victim")));
+    let plan = create_plan(Arc::new(tree), &[victim]).unwrap().for_idle_tree();
+    assert_recovered_then_idempotent(root, execute_plan(root, plan, false));
 }
 
 #[test]

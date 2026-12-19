@@ -161,7 +161,7 @@ pub struct View<'a> {
     pub scan_errors: usize,
     /// Directories the scan is still waiting to open, typically for a macOS privacy prompt.
     pub waiting_for_access: &'a HashSet<NodeId>,
-    pub read_only: bool,
+    pub access: Access,
     pub range_mode: bool,
     pub message: Option<&'a str>,
     pub detail_message: Option<&'a str>,
@@ -249,11 +249,24 @@ fn render(frame: &mut Screen, view: &View<'_>, scroll: &mut Scroll, now: SystemT
     render_modal(frame, view);
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Access {
+    ReadOnly,
+    PreferJournal,
+    Guarded,
+    FastDelete,
+}
+
 fn render_title(frame: &mut Screen, area: Rect, view: &View<'_>) {
     // Only state that differs from the defaults is shown.
     let mut text = " fdu".to_owned();
-    if view.read_only {
-        text.push_str(" · read only");
+    match view.access {
+        Access::ReadOnly => text.push_str(" · read only"),
+        Access::PreferJournal | Access::Guarded => {}
+        Access::FastDelete if matches!(view.operation, Operation::ConfirmDelete { .. } | Operation::Deleting { .. }) => {
+            text.push_str(" · fast delete · concurrent replacements may be deleted");
+        }
+        Access::FastDelete => {}
     }
     if matches!(view.size_mode, SizeMode::Apparent) {
         text.push_str(" · apparent sizes");
@@ -609,7 +622,7 @@ fn key_hints(view: &View<'_>) -> String {
     match view.focus {
         Pane::Browser if view.marked.is_empty() => "d mark · s sort · / filter · ? help · q quit".to_owned(),
         Pane::Browser => "d mark · Tab marked · - split · s sort · / filter · ? help · q quit".to_owned(),
-        Pane::Marked if view.read_only => "d unmark · Enter show · c clear · Tab list · - split · ? help · q quit".to_owned(),
+        Pane::Marked if view.access == Access::ReadOnly => "d unmark · Enter show · c clear · Tab list · - split · ? help · q quit".to_owned(),
         Pane::Marked => "d unmark · Enter show · ^R delete · c clear · Tab list · - split · ? help · q quit".to_owned(),
     }
 }
@@ -865,6 +878,7 @@ fn format_size(size: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::Access;
     use super::{
         clip_end, clip_start, escape_name, format_age, render, LsColors, Modal, Operation, Pane,
         Phase, Scroll, SizeMode, SortMode, Split, View, window_start,
@@ -1002,7 +1016,7 @@ mod tests {
             exclusions: 0,
             scan_errors: 0,
             waiting_for_access: &fixture.waiting_for_access,
-            read_only: false,
+            access: Access::Guarded,
             range_mode: false,
             message: None,
             detail_message: None,
@@ -1344,7 +1358,7 @@ mod tests {
         let colors = LsColors::default();
         let mut view = base_view(&fixture, &selected, &marks, &[], &colors);
         view.size_mode = SizeMode::Apparent;
-        view.read_only = true;
+        view.access = Access::ReadOnly;
         view.modal = Modal::Help { focus: Pane::Marked };
         draw(&view, 12, 5);
     }

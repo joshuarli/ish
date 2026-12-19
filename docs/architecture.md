@@ -142,6 +142,13 @@ identity/kind values; `ish-fs` adds observations and transfer-version checks.
 synchronized intent before capture, synchronized captures before unlink,
 and independent actual-removal versus synchronization outcomes.
 
+The macOS browser selects checked unlink for idle trees unless the user
+requests guarded deletion or read-only browsing. The direct path shares
+the root lock and recovery check. It splits sibling directories once at
+the selected root and splits full file batches in two on the existing
+deletion pool. The browser waits for worker events between input checks
+so completion can wake the browser without another keystroke.
+
 Recovery validates owner, mount, ancestry, identity, and versioned records. It
 restores names without overwrite and requires a fresh plan/retry, never replaying
 deletion or publication. Stage records remain inspectable. Replacement records

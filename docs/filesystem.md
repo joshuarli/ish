@@ -406,9 +406,33 @@ Sync validates every mapping before mutating anything. It rejects source/destina
 
 Sync uses a separate path-based engine. It does not share the `cp`/`mv` descriptor anchoring or quarantine journal. Symlinks within the operand paths themselves are followed. Destination entries reached by recursive traversal are still synchronized by pathname, so concurrent replacement of a destination path component remains outside its guarantees.
 
+## Interactive fdu deletion
+
+The macOS browser defaults to fast deletion. Use it only when the tree
+is idle. The confirmation warns that a concurrent replacement may be
+deleted. On Linux the browser still prefers journaled capture.
+`--guarded-delete` requires capture and refuses an unsupported journal.
+`--read-only` disables deletion and cannot be combined with that option.
+
+Fast deletion locks the scan root against cooperating operations and
+checks for interrupted journals before starting. Recovery requires a fresh
+scan. The worker opens indexed directories without following symlinks,
+checks directory identity and mount, and skips excluded entries. It
+checks each name's identity and type, plus regular-file length and
+available whole-second modification time. New names are never enumerated
+for deletion. A directory with new children stays in place.
+
+The final observation and unlink are separate system calls. Another
+writer can replace a name or move an open directory between operations.
+There is no private capture or recovery journal for fast deletion.
+Esc requests cancellation. In-flight removals can finish and completed
+removals stay deleted. The worker syncs each group of file removals
+before reporting outcomes and reports sync failures separately.
+After an interruption, rescan to see what remains.
+
 ## Recovery limits
 
-Both fdu deletion and `cp`/`mv` retirement use the shared journaled quarantine
+Guarded fdu deletion and `cp`/`mv` retirement use the shared journaled quarantine
 protocol. Recovery restores verified captures without replacing live names and
 stops the operation so the caller must rescan and plan again. When the
 deletion filesystem cannot support that protocol (for example exFAT),

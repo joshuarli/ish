@@ -6,7 +6,7 @@ use fdu_scan::{
     open_root, start_indexed_scan_with_exclusions, RootAnchor, ScanExclusions,
 };
 use fdu_tui::{
-    self, Cursor, Intent, LsColors, Modal, Operation, Pane, Phase, SizeMode, Split, SortMode,
+    self, Access, Cursor, Intent, LsColors, Modal, Operation, Pane, Phase, SizeMode, Split, SortMode,
     TerminalSession, TerminalSize, View,
 };
 use hashbrown::{HashMap, HashSet};
@@ -327,7 +327,7 @@ struct BrowserModel {
     /// Directories whose open the scanner reported as pending, until a later event shows it
     /// returned.
     waiting_for_access: HashSet<NodeId>,
-    read_only: bool,
+    access: Access,
     ls_colors: LsColors,
 }
 
@@ -492,7 +492,7 @@ fn compare_nodes(
 impl BrowserModel {
     fn new(
         root: &RootAnchor,
-        read_only: bool,
+        access: Access,
         apparent: bool,
         terminal: TerminalSize,
         ls_colors: Option<&std::ffi::OsStr>,
@@ -534,7 +534,7 @@ impl BrowserModel {
             scanning: true,
             root_listed: false,
             waiting_for_access: HashSet::new(),
-            read_only,
+            access,
             ls_colors: LsColors::from_value(ls_colors),
         };
         model.size_mode = if apparent { SizeMode::Apparent } else { SizeMode::Allocated };
@@ -987,7 +987,7 @@ impl BrowserModel {
     /// Freezes a deletion plan for every mark and asks for confirmation. The
     /// marked-items pane is the review, so deletion starts only from there.
     fn begin_delete(&mut self) -> (Action, bool) {
-        if self.read_only {
+        if self.access == Access::ReadOnly {
             self.message = Some("This session is read only; deletion is disabled.".to_owned());
             return (Action::None, true);
         }
@@ -1003,7 +1003,12 @@ impl BrowserModel {
         }
         match create_browser_plan(Arc::clone(&self.tree), &self.marks.order) {
             Ok(plan) => {
-                self.pending_delete = Some(plan);
+                self.pending_delete = Some(match self.access {
+                    Access::FastDelete => plan.for_idle_tree(),
+                    Access::Guarded => plan.require_journal(),
+                    Access::PreferJournal => plan,
+                    Access::ReadOnly => unreachable!("read-only sessions cannot confirm deletion"),
+                });
                 self.message = None;
             }
             Err(error) => {
@@ -1073,7 +1078,7 @@ impl BrowserModel {
             exclusions: self.exclusions,
             scan_errors: self.scan_errors,
             waiting_for_access: &self.waiting_for_access,
-            read_only: self.read_only,
+            access: self.access,
             range_mode: self.range_mode,
             message: self.message.as_deref(),
             detail_message,
@@ -1746,7 +1751,7 @@ fn size_for(record: &fdu_core::NodeRecord, mode: SizeMode) -> u64 {
 
 pub fn run(
     path: std::path::PathBuf,
-    read_only: bool,
+    access: Access,
     apparent: bool,
     exclusions: ScanExclusions,
     pending_input: Vec<u8>,
@@ -1763,7 +1768,7 @@ pub fn run(
         }
     };
     let _ = fdu_tui::feed_input(&pending_input);
-    let session_result = run_session(path, read_only, apparent, exclusions, ls_colors, &mut terminal);
+    let session_result = run_session(path, access, apparent, exclusions, ls_colors, &mut terminal);
     let result = combine_shutdown_result(session_result, terminal.restore());
     let unconsumed = fdu_tui::take_unconsumed_input().unwrap_or_default();
     match result {
@@ -1785,16 +1790,23 @@ pub fn run(
     }
 }
 
+fn wait_for_event<T>(receiver: &Receiver<T>, timeout: Duration) -> Result<T, TryRecvError> {
+    receiver.recv_timeout(timeout).map_err(|error| match error {
+        RecvTimeoutError::Timeout => TryRecvError::Empty,
+        RecvTimeoutError::Disconnected => TryRecvError::Disconnected,
+    })
+}
+
 fn run_session(
     path: std::path::PathBuf,
-    read_only: bool,
+    access: Access,
     apparent: bool,
     exclusions: ScanExclusions,
     ls_colors: Option<&std::ffi::OsStr>,
     terminal: &mut TerminalSession,
 ) -> Result<(Option<i32>, BrowserProfile, BrowserModel), Box<dyn std::error::Error>> {
     let root = open_root(&path)?;
-    let mut model = BrowserModel::new(&root, read_only, apparent, fdu_tui::terminal_size()?, ls_colors)?;
+    let mut model = BrowserModel::new(&root, access, apparent, fdu_tui::terminal_size()?, ls_colors)?;
     let profiling_enabled = std::env::var_os("FDU_PROFILE").is_some();
     let mut profile = BrowserProfile::new(profiling_enabled);
     let mut phase = AppPhase::Scanning(ScanRun::start(root.clone(), exclusions.clone()));
@@ -1809,7 +1821,7 @@ fn run_session(
             break;
         }
         let text_input = matches!(&model.dialog, DialogState::Filter(_));
-        let input_poll_interval = if matches!(&phase, AppPhase::Scanning(_)) {
+        let input_poll_interval = if matches!(&phase, AppPhase::Scanning(_) | AppPhase::Deleting(_)) {
             Duration::ZERO
         } else {
             INPUT_POLL_INTERVAL
@@ -1885,10 +1897,7 @@ fn run_session(
                 }
                 // Only an idle tick waits; one that already has work goes straight on to draw.
                 let received = if first_event {
-                    receiver.recv_timeout(SCAN_EVENT_WAIT).map_err(|error| match error {
-                        RecvTimeoutError::Timeout => TryRecvError::Empty,
-                        RecvTimeoutError::Disconnected => TryRecvError::Disconnected,
-                    })
+                    wait_for_event(receiver, SCAN_EVENT_WAIT)
                 } else {
                     receiver.try_recv()
                 };
@@ -1958,8 +1967,13 @@ fn run_session(
         let mut delete_finished = false;
         if let AppPhase::Deleting(worker) = &mut phase
             && let Some(receiver) = worker.receiver.as_ref() {
-            for _ in 0..MAX_DELETE_EVENTS_PER_TICK {
-                match receiver.try_recv() {
+            for index in 0..MAX_DELETE_EVENTS_PER_TICK {
+                let received = if index == 0 && !input_changed {
+                    wait_for_event(receiver, INPUT_POLL_INTERVAL)
+                } else {
+                    receiver.try_recv()
+                };
+                match received {
                     Ok(DeleteEvent::Progress { completed, total, .. }) => {
                         worker.completed = completed;
                         worker.total = total;
@@ -2063,6 +2077,20 @@ mod tests {
     static TEMP_ID: AtomicUsize = AtomicUsize::new(0);
 
     #[test]
+    fn deletion_wait_distinguishes_idle_completion_and_disconnect() {
+        use std::sync::mpsc::{self, TryRecvError};
+        use std::time::Duration;
+
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let next = || super::wait_for_event(&receiver, Duration::ZERO);
+        assert!(matches!(next(), Err(TryRecvError::Empty)));
+        sender.send(fdu_delete::DeleteEvent::Finished).unwrap();
+        drop(sender);
+        assert!(matches!(next(), Ok(fdu_delete::DeleteEvent::Finished)));
+        assert!(matches!(next(), Err(TryRecvError::Disconnected)));
+    }
+
+    #[test]
     fn shutdown_keeps_operation_error_as_source_and_reports_restore_error() {
         let operation = io::Error::new(io::ErrorKind::InvalidData, "operation failed");
         let restoration = io::Error::new(io::ErrorKind::PermissionDenied, "restore failed");
@@ -2148,7 +2176,8 @@ mod tests {
 
     fn make_model(temp: &TempDir, read_only: bool) -> io::Result<(RootAnchor, BrowserModel)> {
         let root = temp.root()?;
-        let model = BrowserModel::new(&root, read_only, false, TerminalSize { columns: 120, rows: 40 }, None)?;
+        let access = if read_only { fdu_tui::Access::ReadOnly } else { fdu_tui::Access::Guarded };
+        let model = BrowserModel::new(&root, access, false, TerminalSize { columns: 120, rows: 40 }, None)?;
         Ok((root, model))
     }
 

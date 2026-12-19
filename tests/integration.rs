@@ -1973,6 +1973,11 @@ fn fdu_help_and_rejections_and_summary() {
     assert!(help.contains("--summary"));
     assert!(help.contains("--interactive"));
     assert!(help.contains("--read-only"));
+    assert!(help.contains("--guarded-delete"));
+    for options in [["--read-only", "--guarded-delete"], ["--guarded-delete", "--read-only"], ["--guarded-delete", "--summary"]] {
+        let outcome = ish::fdu::run(&options.map(std::ffi::OsString::from), std::env::current_dir().unwrap(), Vec::new(), None);
+        assert_eq!(outcome, ish::fdu::FduOutcome::Completed { status: 2, unconsumed: Vec::new() });
+    }
 
     let dir = std::env::temp_dir().join(format!("ish_fdu_test_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

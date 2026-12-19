@@ -103,10 +103,18 @@ Background jobs (`&`), control flow, subshells, brace groups, functions,
 | `cp` / `mv` | Copy or move files and directories in the shell process |
 | `rsync` | Synchronize local files and directories in the shell process |
 | `rmrf PATH...` | Permanently remove paths |
-| `fdu [PATH]` | Browse disk usage interactively, or print a summary when redirected |
+| `fdu [--read-only \| --guarded-delete] [PATH]` | Browse disk usage interactively, or print a summary when redirected |
 | `denv` | Trust, reload, or revoke project environment files |
 | `copy-scrollback` | Copy session log text to the clipboard through OSC 52 |
 | `ish-dump` | Write the current layout dump |
+
+On macOS, **`fdu` uses fast deletion by default**. Use it on idle trees.
+It checks each indexed name before removal, but a concurrent writer can
+replace a file between the check and removal and lose the replacement.
+Use `fdu --guarded-delete PATH` when other processes may be writing.
+It requires journaled capture and verifies the captured object before
+deletion. Use `fdu --read-only PATH` to disable deletion.
+Both deletion modes require confirmation and permanently remove files.
 
 A directory's age in `l` and `ll` reflects the newest timestamp found beneath
 it in a bounded scan, including nested directories, so a recent edit deep in a

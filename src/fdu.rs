@@ -4,6 +4,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use fdu_scan::{ScanEvent, ScanExclusions};
+use fdu_tui::Access;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RunMode {
@@ -25,7 +26,7 @@ pub fn run(
     ls_colors: Option<&OsStr>,
 ) -> FduOutcome {
     let mut apparent = false;
-    let mut read_only = false;
+    let mut access = None;
     let mut mode = RunMode::Automatic;
     let mut exclude_paths = Vec::new();
     let mut target_path = None;
@@ -57,8 +58,13 @@ pub fn run(
                 apparent = true;
                 continue;
             }
-            if bytes == b"--read-only" {
-                read_only = true;
+            if bytes == b"--read-only" || bytes == b"--guarded-delete" {
+                let requested = if bytes == b"--read-only" { Access::ReadOnly } else { Access::Guarded };
+                if access.is_some_and(|current| current != requested) {
+                    eprintln!("ish: fdu: --read-only and --guarded-delete cannot be used together");
+                    return FduOutcome::Completed { status: 2, unconsumed: pending_input };
+                }
+                access = Some(requested);
                 continue;
             }
             if bytes == b"--summary" {
@@ -133,8 +139,13 @@ pub fn run(
         RunMode::Automatic => terminal_available,
     };
 
+    if access == Some(Access::Guarded) && !is_interactive {
+        eprintln!("ish: fdu: --guarded-delete requires the interactive browser");
+        return FduOutcome::Completed { status: 2, unconsumed: pending_input };
+    }
     if is_interactive {
-        crate::fdu_browser::run(resolved_path, read_only, apparent, exclusions, pending_input, ls_colors)
+        let access = access.unwrap_or(if cfg!(target_os = "macos") { Access::FastDelete } else { Access::PreferJournal });
+        crate::fdu_browser::run(resolved_path, access, apparent, exclusions, pending_input, ls_colors)
     } else {
         let summary_res = run_summary(&resolved_path, apparent, exclusions);
         if let Some(sig) = crate::signal::take_pending_termination() {
@@ -160,12 +171,16 @@ fn print_help() -> io::Result<()> {
     writeln!(stdout, "      --summary            print directory sizes and exit without starting the browser")?;
     writeln!(stdout, "      --interactive        require terminal input and output to open the browser")?;
     writeln!(stdout, "      --read-only          disable permanent deletion in the browser")?;
+    writeln!(stdout, "      --guarded-delete     require journaled capture before removal")?;
+    if cfg!(target_os = "macos") {
+        writeln!(stdout, "macOS defaults to fast deletion on idle trees. Concurrent replacements may be deleted.")?;
+    }
     writeln!(stdout, "  -h, --help               display this help and exit")?;
     stdout.flush()
 }
 
 fn usage() -> &'static str {
-    "Usage: fdu [--apparent] [-x PATH | --exclude PATH]... [--summary | --interactive] [--read-only] [PATH]"
+    "Usage: fdu [--apparent] [-x PATH | --exclude PATH]... [--summary | --interactive] [--read-only | --guarded-delete] [PATH]"
 }
 
 struct SummaryChild {

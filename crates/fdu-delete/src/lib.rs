@@ -25,8 +25,22 @@ pub struct SkippedEntry {
     pub reason: &'static str,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Protection {
+    PreferJournal,
+    RequireJournal,
+    IdleTree,
+}
+
+impl Protection {
+    fn allows_fallback(self, error: &io::Error) -> bool {
+        self == Self::PreferJournal && fdu_posix::quarantine::allows_direct_fallback(error)
+    }
+}
+
 pub struct DeletionPlan {
     tree: Arc<Tree>,
+    protection: Protection,
     pub roots: Vec<NodeId>,
     pub targets: Vec<NodeId>,
     pub disposition: Option<Vec<Disposition>>,
@@ -36,6 +50,19 @@ pub struct DeletionPlan {
 }
 
 impl DeletionPlan {
+    /// Opt into checked, unjournaled unlink on a tree without concurrent writers.
+    /// A replacement between the final observation and unlink can be deleted.
+    pub fn for_idle_tree(mut self) -> Self {
+        self.protection = Protection::IdleTree;
+        self
+    }
+
+    /// Refuse deletion when journaled capture is unsupported.
+    pub fn require_journal(mut self) -> Self {
+        self.protection = Protection::RequireJournal;
+        self
+    }
+
     pub fn operation_count(&self) -> usize {
         self.targets.len()
     }
@@ -147,6 +174,7 @@ pub fn create_plan(tree: Arc<Tree>, selected: &[NodeId]) -> Result<DeletionPlan,
     }
     Ok(DeletionPlan {
         tree,
+        protection: Protection::PreferJournal,
         roots: unique,
         targets,
         disposition: None,
@@ -231,6 +259,7 @@ pub fn create_browser_plan(tree: Arc<Tree>, selected: &[NodeId]) -> Result<Delet
     }
     Ok(DeletionPlan {
         tree,
+        protection: Protection::PreferJournal,
         roots,
         targets,
         disposition: Some(disposition),
@@ -487,6 +516,7 @@ mod posix {
         tree: &'a Tree,
         disposition: Option<&'a [Disposition]>,
         quarantine: Option<&'a quarantine::Session>,
+        idle_tree: bool,
         root_mount: MountIdentity,
         cancelled: &'a AtomicBool,
         sender: &'a SyncSender<DeleteEvent>,
@@ -519,18 +549,28 @@ mod posix {
                 return;
             }
         };
-        let quarantine = match quarantine::Session::start(root.as_fd()) {
-            Ok(session) => Some(session),
-            Err(error) if error.kind() == io::ErrorKind::Unsupported && !error.to_string().contains("restrictive umask") => {
-                let _ = sender.send(DeleteEvent::Diagnostic { message: format!("warning: deletion quarantine unsupported; deleting directly without journaled recovery: {error}") });
-                None
+        let _idle_lock;
+        let quarantine = if plan.protection == Protection::IdleTree {
+            _idle_lock = match quarantine::Session::lock_clean_root(root.as_fd()) {
+                Ok(lock) => lock,
+                Err(error) => { send_failure(&sender, &error.to_string()); return; }
+            };
+            None
+        } else {
+            match quarantine::Session::start(root.as_fd()) {
+                Ok(session) => Some(session),
+                Err(error) if plan.protection.allows_fallback(&error) => {
+                    let _ = sender.send(DeleteEvent::Diagnostic { message: format!("warning: deletion quarantine unsupported; deleting directly without journaled recovery: {error}") });
+                    None
+                }
+                Err(error) => { send_failure(&sender, &error.to_string()); return; }
             }
-            Err(error) => { send_failure(&sender, &error.to_string()); return; }
         };
         let deletion = Deletion {
             tree,
             disposition: plan.disposition.as_deref(),
             quarantine: quarantine.as_ref(),
+            idle_tree: plan.protection == Protection::IdleTree,
             root_mount,
             cancelled: &cancelled,
             sender: &sender,
@@ -727,7 +767,7 @@ mod posix {
                     }
                 }
                 let context = Arc::clone(&context);
-                scope.spawn(move |_| delete_directory(deletion, context, node));
+                scope.spawn(move |_| delete_directory(deletion, context, node, deletion.idle_tree));
             } else {
                 batch.push(node);
                 if batch.len() >= DELETE_BATCH_SIZE {
@@ -777,6 +817,7 @@ mod posix {
     ) -> Result<OwnedFd, (OutcomeKind, String)> {
         let record = deletion.tree.record(node).expect("path node exists");
         let name = deletion.tree.name(node).ok_or((OutcomeKind::Failed, "directory name missing".to_owned()))?;
+        quarantine::validate_name(name).map_err(|error| (OutcomeKind::Failed, error.to_string()))?;
         let fd = match retry_errno(|| fs::openat(parent, name, DIRECTORY_FLAGS, Mode::empty())) {
             Ok(fd) => fd,
             Err(Errno::NOENT) => return Err((OutcomeKind::AlreadyAbsent, "directory is already gone".to_owned())),
@@ -803,6 +844,7 @@ mod posix {
         deletion: &Deletion<'_>,
         parent: Arc<DirContext>,
         node: NodeId,
+        fan_out: bool,
     ) {
         if deletion.stopped() {
             return;
@@ -817,6 +859,30 @@ mod posix {
             }
         };
         let mut stack = vec![directory_walk_frame(deletion.tree, deletion.disposition, node, parent.node, directory_ancestry(deletion.tree, node))];
+        if fan_out {
+            let children = &stack[0].children;
+            let first = children.partition_point(|&id| deletion.tree.record(id).expect("indexed child").entry_type != EntryType::Directory);
+            let directories = &children[first..];
+            if directories.len() >= 2 {
+                let context = Arc::new(DirContext { fd: current, node });
+                for files in children[..first].chunks(DELETE_BATCH_SIZE) {
+                    if deletion.stopped() { return; }
+                    delete_idle_files(deletion, context.fd.as_fd(), files);
+                }
+                let walk = |nodes: &[NodeId]| {
+                    for &child in nodes {
+                        if deletion.stopped() { break; }
+                        delete_directory(deletion, Arc::clone(&context), child, false);
+                    }
+                };
+                let (left, right) = directories.split_at(directories.len() / 2);
+                rayon::join(|| walk(left), || walk(right));
+                if !deletion.stopped() && deletion.disposition.is_none_or(|d| d[node.index()] == Disposition::Remove) {
+                    remove_directory(deletion, parent.fd.as_fd(), node);
+                }
+                return;
+            }
+        }
         let mut batch: Vec<NodeId> = Vec::new();
 
         loop {
@@ -907,12 +973,45 @@ mod posix {
         }
     }
 
+    fn delete_idle_files(deletion: &Deletion<'_>, parent_fd: BorrowedFd<'_>, nodes: &[NodeId]) {
+        let mut pending = Vec::with_capacity(nodes.len());
+        for &node in nodes {
+            if deletion.stopped() { break; }
+            let record = deletion.tree.record(node).expect("indexed deletion target");
+            let name = deletion.tree.name(node).expect("indexed entry has name");
+            let (kind, message) = checked_unlink(parent_fd, name, record, Some(record.apparent_bytes));
+            pending.push(DeleteOutcome { node, kind, message });
+        }
+        if pending.iter().any(|o| o.kind == OutcomeKind::Deleted) {
+            let (kind, message) = sync_parent(parent_fd);
+            if kind != OutcomeKind::Deleted {
+                for entry in &mut pending {
+                    if entry.kind == OutcomeKind::Deleted {
+                        entry.kind = kind;
+                        entry.message = message.clone();
+                    }
+                }
+            }
+        }
+        deletion.record_many(pending.into_iter());
+    }
+
     fn delete_files_batch(
         deletion: &Deletion<'_>,
         parent_fd: BorrowedFd<'_>,
         ancestry: &Arc<[quarantine::Ancestor]>,
         batch: &mut Vec<NodeId>,
     ) {
+        if deletion.idle_tree {
+            if batch.len() == DELETE_BATCH_SIZE {
+                let (left, right) = batch.split_at(DELETE_BATCH_SIZE / 2);
+                rayon::join(|| delete_idle_files(deletion, parent_fd, left), || delete_idle_files(deletion, parent_fd, right));
+            } else {
+                delete_idle_files(deletion, parent_fd, batch);
+            }
+            batch.clear();
+            return;
+        }
         let mut nodes = Vec::with_capacity(batch.len());
         let mut requests = Vec::with_capacity(batch.len());
         for node in batch.drain(..) {
@@ -1063,6 +1162,15 @@ mod posix {
     }
 
     fn direct_remove(parent_fd: BorrowedFd<'_>, name: &[u8], record: &NodeRecord) -> (OutcomeKind, Option<String>) {
+        let size = (record.apparent_bytes != 0).then_some(record.apparent_bytes);
+        let result = checked_unlink(parent_fd, name, record, size);
+        if result.0 == OutcomeKind::Deleted { sync_parent(parent_fd) } else { result }
+    }
+
+    fn checked_unlink(parent_fd: BorrowedFd<'_>, name: &[u8], record: &NodeRecord, expected_size: Option<u64>) -> (OutcomeKind, Option<String>) {
+        if let Err(error) = quarantine::validate_name(name) {
+            return (OutcomeKind::Failed, Some(error.to_string()));
+        }
         let latest = match stat_at(parent_fd, name) {
             Ok(stat) => stat,
             Err(Errno::NOENT) => return (OutcomeKind::AlreadyAbsent, None),
@@ -1072,7 +1180,7 @@ mod posix {
             Ok(found) if found == record.identity && entry_type(&latest) == record.entry_type => {
                 if record.entry_type == EntryType::RegularFile {
                     #[allow(clippy::unnecessary_cast)]
-                    if record.apparent_bytes != 0 && (latest.st_size as u64) != record.apparent_bytes {
+                    if expected_size.is_some_and(|size| latest.st_size as u64 != size) {
                         return (
                             OutcomeKind::Changed,
                             Some("entry changed immediately before removal".to_owned()),
@@ -1102,6 +1210,10 @@ mod posix {
             }
             return (OutcomeKind::Failed, Some(io::Error::from(error).to_string()));
         }
+        (OutcomeKind::Deleted, None)
+    }
+
+    fn sync_parent(parent_fd: BorrowedFd<'_>) -> (OutcomeKind, Option<String>) {
         match retry_errno(|| fs::fsync(parent_fd)) {
             Ok(()) => (OutcomeKind::Deleted, None),
             Err(error) if io::Error::from(error).kind() == io::ErrorKind::Unsupported => (OutcomeKind::Deleted, None),
@@ -1142,6 +1254,14 @@ mod posix {
     mod tests {
         use super::*;
         use fdu_core::NodeStatus;
+
+        #[test]
+        fn guarded_delete_never_falls_back_to_direct_unlink() {
+            let unsupported = io::Error::from(io::ErrorKind::Unsupported);
+            assert!(!Protection::RequireJournal.allows_fallback(&unsupported));
+            assert!(Protection::PreferJournal.allows_fallback(&unsupported));
+            assert!(!Protection::PreferJournal.allows_fallback(&io::Error::from(io::ErrorKind::PermissionDenied)));
+        }
 
         #[test]
         fn removed_entry_with_sync_error_is_reported_removed_with_failure() {

@@ -28,7 +28,8 @@ pub struct Session {
     recovery_required: AtomicBool,
 }
 
-struct RootLock {
+/// Exclusive cooperative lock held while a checked deletion is in progress.
+pub struct RootLock {
     directory: fs::Dir,
     owner: rustix::process::Pid,
 }
@@ -231,7 +232,8 @@ fn take_identity(bytes: &mut &[u8]) -> io::Result<FileIdentity> {
     let inode = u64::from_le_bytes(take(bytes, 8)?.try_into().unwrap());
     Ok(FileIdentity { device, inode })
 }
-fn validate_name(name: &[u8]) -> io::Result<()> {
+/// Require a single non-special component for descriptor-relative retirement.
+pub fn validate_name(name: &[u8]) -> io::Result<()> {
     if name.is_empty() || name == b"." || name == b".." || name.contains(&0) || name.contains(&b'/') { return Err(invalid("invalid recovery path component")); }
     Ok(())
 }
@@ -377,7 +379,33 @@ fn abandon_fresh_session(root: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
     Ok(())
 }
 
+#[derive(Debug)]
+struct RestrictiveUmask(String);
+
+impl std::fmt::Display for RestrictiveUmask {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for RestrictiveUmask {}
+
+#[cfg(any(target_os = "macos", test))]
+fn restrictive_umask() -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, RestrictiveUmask(
+        "macOS filesystem staging does not support a restrictive umask that removes owner read or search permission".to_owned(),
+    ))
+}
+
+/// Only unsupported filesystem operations permit a non-journaled fallback.
+pub fn allows_direct_fallback(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::Unsupported && !error.get_ref().is_some_and(|cause| cause.is::<RestrictiveUmask>())
+}
+
 fn start_failure(error: io::Error) -> io::Error {
+    if error.get_ref().is_some_and(|cause| cause.is::<RestrictiveUmask>()) {
+        return error;
+    }
     let hint = if error.kind() == io::ErrorKind::Unsupported {
         "this filesystem does not support the operations ish staging requires; try a filesystem that does (for example APFS) or /bin/cp for copies"
     } else {
@@ -526,7 +554,7 @@ fn check_creation_mask() -> io::Result<()> {
         let getumask: unsafe extern "C" fn() -> libc::mode_t = unsafe { std::mem::transmute(symbol) };
         // SAFETY: getumask reads the process mask without changing process state.
         if unsafe { getumask() } & 0o500 != 0 {
-            return Err(io::Error::new(io::ErrorKind::Unsupported, "macOS filesystem staging does not support a restrictive umask that removes owner read or search permission"));
+            return Err(restrictive_umask());
         }
     }
     Ok(())
@@ -542,7 +570,7 @@ fn open_created_directory(root: BorrowedFd<'_>, name: &OsStr) -> io::Result<Owne
             return Err(invalid("quarantine directory owner or type is invalid"));
         }
         if stat.st_mode & 0o500 != 0o500 {
-            return Err(io::Error::new(io::ErrorKind::Unsupported, "macOS filesystem staging does not support a restrictive umask that removes owner read or search permission"));
+            return Err(restrictive_umask());
         }
         use rustix::fd::{AsRawFd, FromRawFd};
         let name = std::ffi::CString::new(name.as_bytes()).map_err(|_| invalid("invalid session name"))?;
@@ -567,11 +595,17 @@ fn open_created_directory(root: BorrowedFd<'_>, name: &OsStr) -> io::Result<Owne
 }
 
 impl Session {
-    pub fn start(root: BorrowedFd<'_>) -> io::Result<Self> {
+    /// Lock the root and require a fresh scan if interrupted work was recovered.
+    pub fn lock_clean_root(root: BorrowedFd<'_>) -> io::Result<RootLock> {
         #[cfg(target_os = "macos")]
         check_creation_mask()?;
         let mut root = lock(root)?;
         if recover(&mut root)? { return Err(io::Error::other("interrupted deletion recovered; rescan before deleting")); }
+        Ok(root)
+    }
+
+    pub fn start(root: BorrowedFd<'_>) -> io::Result<Self> {
+        let root = Self::lock_clean_root(root)?;
         let mount = identity::mount_identity(root.as_fd())?;
         let name = create_session_directory(root.as_fd(), random_bytes)?;
         let initiated = (|| -> io::Result<OwnedFd> {
@@ -595,7 +629,14 @@ impl Session {
             Ok(directory) => directory,
             Err(error) => return Err(match abandon_fresh_session(root.as_fd(), &name) {
                 Ok(()) => start_failure(error),
-                Err(cleanup) => io::Error::new(error.kind(), format!("{error}; retained at scan root/{name:?}; empty staging directory could not be removed; inspect it and remove it yourself before retrying: {cleanup}")),
+                Err(cleanup) => {
+                    let message = format!("{error}; retained at scan root/{name:?}; empty staging directory could not be removed; inspect it and remove it yourself before retrying: {cleanup}");
+                    if error.get_ref().is_some_and(|cause| cause.is::<RestrictiveUmask>()) {
+                        io::Error::new(error.kind(), RestrictiveUmask(message))
+                    } else {
+                        io::Error::new(error.kind(), message)
+                    }
+                }
             }),
         };
         Ok(Self { owner: rustix::process::getpid(), root, directory, name, mount, next: AtomicU64::new(0), recovery_required: AtomicBool::new(false) })
@@ -872,6 +913,8 @@ mod tests {
 
     #[test]
     fn start_failure_distinguishes_unsupported_filesystems() {
+        let mask = start_failure(restrictive_umask());
+        assert!(!allows_direct_fallback(&mask));
         let unsupported = start_failure(io::Error::new(io::ErrorKind::Unsupported, "Operation not supported (os error 45)"));
         assert_eq!(unsupported.kind(), io::ErrorKind::Unsupported);
         assert!(unsupported.to_string().contains("staging session initialization failed: Operation not supported (os error 45)"), "{unsupported}");

@@ -7,6 +7,12 @@ acceptance passed on 2026-12-19 (ISH-45 closed).
 
 ## Decision
 
+The 2026-12-19 owner decision makes an exception for the macOS interactive
+`fdu` browser. Its [fast default](../filesystem.md#interactive-fdu-deletion)
+accepts a concurrent replacement race and has no new recovery journal.
+`--guarded-delete` requires the protocol below. The exception does not
+extend to `rmrf`, `cp`, or `mv`.
+
 Use **fdu-delete's journaled quarantine protocol** for destructive retirement in
 both `fdu-delete` and `ish-fs`. Extract its OS primitives and journal into a small
 `crates/fdu-posix` crate. Do not retain ish-fs's independent sibling

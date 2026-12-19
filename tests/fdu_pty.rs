@@ -71,6 +71,64 @@ fn directory_with_excluded_contents_is_deleted_around_the_excluded_entry() -> io
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn fast_delete_warns_and_preserves_exclusions_links_and_unindexed_files() -> io::Result<()> {
+    let temp = TempDir::new()?;
+    let root = temp.0.join("root");
+    let selected = root.join("selected");
+    for name in ["one", "two", "keep"] {
+        fs::create_dir_all(selected.join(name))?;
+        fs::write(selected.join(name).join("file"), name)?;
+    }
+    let outside = temp.0.join("outside");
+    fs::hard_link(selected.join("one/file"), &outside)?;
+    std::os::unix::fs::symlink(&outside, selected.join("link"))?;
+    let mut session = Session::start("fast-delete", &root, &["-x", "selected/keep"], 100, 24);
+    session.ready_by_name();
+    session.text("d");
+    session.wait_for("Marked 1 item");
+    session.key(Key::Tab);
+    session.key(Key::Ctrl('r'));
+    let screen = session.wait_for("Permanently delete");
+    assert!(screen.shows("fast delete · concurrent replacements may be deleted"));
+    session.key(Key::Escape);
+    session.wait_until_absent("Permanently delete");
+    assert!(selected.join("one/file").exists());
+    session.key(Key::Ctrl('r'));
+    session.wait_for("Permanently delete");
+    fs::write(selected.join("late"), b"late")?;
+    session.key(Key::Enter);
+    session.wait_for("Deleted 5");
+    session.quit();
+    assert_eq!(fs::read(outside)?, b"one");
+    assert_eq!(fs::read(selected.join("keep/file"))?, b"keep");
+    assert_eq!(fs::read(selected.join("late"))?, b"late");
+    assert_eq!(selected.join("link").symlink_metadata().unwrap_err().kind(), io::ErrorKind::NotFound);
+    assert!(!selected.join("one").exists() && !selected.join("two").exists());
+    Ok(())
+}
+
+#[test]
+fn guarded_delete_confirms_without_fast_mode_and_removes_the_selection() -> io::Result<()> {
+    let temp = TempDir::new()?;
+    let root = temp.0.join("root");
+    fs::create_dir(&root)?;
+    fs::write(root.join("victim"), b"victim")?;
+    let mut session = Session::start("guarded-delete", &root, &["--guarded-delete"], 100, 24);
+    session.ready_by_name();
+    session.text("d");
+    session.wait_for("Marked 1 item");
+    session.key(Key::Tab);
+    session.key(Key::Ctrl('r'));
+    assert!(!session.wait_for("Permanently delete").shows("fast delete"));
+    session.key(Key::Enter);
+    session.wait_for("Deleted 1");
+    session.quit();
+    assert!(fs::read_dir(root)?.next().is_none());
+    Ok(())
+}
+
+#[test]
 fn delete_confirmation_shows_root_and_entry_counts_and_leaves_unconfirmed_marks() -> io::Result<()> {
     let (_temp, root) = TempDir::standard_tree()?;
     let mut session = Session::start("confirm-delete", &root, &[], 100, 24);
