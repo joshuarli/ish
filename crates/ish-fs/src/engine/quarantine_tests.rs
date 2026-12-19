@@ -67,6 +67,32 @@ fn killed_cross_filesystem_move_keeps_destination_and_recovery_never_deletes() {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn restrictive_umask_never_retires_the_source_without_a_journal() {
+    const CHILD: &str = "ISH_FS_RETIREMENT_UMASK_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "engine::tests::quarantine_tests::restrictive_umask_never_retires_the_source_without_a_journal", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        return;
+    }
+    let fixture = Fixture::new();
+    fs::write(fixture.0.join("source"), b"transferred").unwrap();
+    let (outcome, events) = fixture.run(&fixture.request(), |point| {
+        force_exdev(point)?;
+        if point == "after_durable" { rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o777)); }
+        Ok(())
+    });
+    assert_ne!(outcome.status(), 0);
+    assert!(events.iter().any(|event| matches!(event, Event::Diagnostic(diagnostic) if diagnostic.message.contains("restrictive umask"))));
+    assert_eq!(fs::read(fixture.0.join("source")).unwrap(), b"transferred");
+    assert_eq!(fs::read(fixture.0.join("destination")).unwrap(), b"transferred");
+}
+
 #[test]
 fn killed_stage_is_reported_and_retained_without_publication_or_deletion() {
     let fixture = Fixture::new();

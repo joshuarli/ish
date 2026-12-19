@@ -440,7 +440,7 @@ fn private_directory_rejects_umask_0777_without_changing_mode() {
                 OsStr::new("stage"),
                 created.identity,
             ).unwrap_err();
-            assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
             assert!(error.to_string().contains("owner read and search"));
             let unchanged = roots::observe(parent.as_fd(), OsStr::new("stage"))?;
             assert_eq!(unchanged.identity, created.identity);

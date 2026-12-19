@@ -128,7 +128,7 @@ pub(crate) fn prepare_directory(
     }
     if observation.mode & 0o500 != 0o500 {
         return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
+            io::ErrorKind::PermissionDenied,
             "macOS filesystem staging requires owner read and search permission; a restrictive umask removing either is unsupported",
         ));
     }

@@ -29,8 +29,6 @@ const MAX_DELETE_EVENTS_PER_TICK: usize = 32;
 const WAITING_FOR_ACCESS: &str =
     "Waiting for macOS to allow access: answer its privacy prompt, or grant this terminal Full Disk Access.";
 const INPUT_POLL_INTERVAL: Duration = Duration::from_millis(20);
-/// While deleting, an idle tick waits this long for a worker event before checking input again.
-const DELETE_EVENT_WAIT: Duration = Duration::from_millis(20);
 /// While scanning, an idle tick waits this long for the next scan event rather than for input,
 /// so the scanner is never left blocked on a full channel while the interface sleeps.
 const SCAN_EVENT_WAIT: Duration = Duration::from_millis(1);
@@ -157,8 +155,8 @@ impl DeleteRun {
 
     /// Join the worker and return every outcome it reported, even if it then failed.
     fn finish(&mut self) -> (Vec<DeleteOutcome>, Option<String>) {
-        let crashed = self.worker.take().is_some_and(|worker| worker.join().is_err());
         self.receiver.take();
+        let crashed = self.worker.take().is_some_and(|worker| worker.join().is_err());
         let failure = self.failure.take().or_else(|| crashed.then(|| "deletion worker terminated unexpectedly".to_owned()));
         (std::mem::take(&mut self.outcomes), failure)
     }
@@ -1972,7 +1970,7 @@ fn run_session(
             && let Some(receiver) = worker.receiver.as_ref() {
             for index in 0..MAX_DELETE_EVENTS_PER_TICK {
                 let received = if index == 0 && !input_changed {
-                    wait_for_event(receiver, DELETE_EVENT_WAIT)
+                    wait_for_event(receiver, INPUT_POLL_INTERVAL)
                 } else {
                     receiver.try_recv()
                 };
