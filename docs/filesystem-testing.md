@@ -77,7 +77,8 @@ foreign-owner row below.
 The completion branch extracts the shared identity and quarantine
 implementation into `fdu-posix`. Linux engine and fdu callers use it. ARM64
 musl acceptance subsequently passed in the Linux VM run below. Privileged
-macOS ownership acceptance remains ISH-45.
+macOS ownership acceptance passed on 2026-12-19; see the privileged
+acceptance record below.
 
 `cargo test -p fdu-posix -p fdu-delete --lib --test recovery --test quarantine`
 passed the shared journal tests (two unit tests, seven recovery tests, two
@@ -229,7 +230,8 @@ after their checks.
 
 These checks close ISH-32's remaining ARM64 musl acceptance. They establish
 process-crash recovery on the tested filesystems, not power-loss durability.
-Privileged macOS ownership acceptance remains ISH-45.
+Privileged macOS ownership acceptance passed on 2026-12-19; see the
+privileged acceptance record below.
 
 ## Native macOS ARM64 acceptance (2026-10-23)
 
@@ -324,12 +326,13 @@ tracing required root. Neither utility command requested or established the
 engine's durability guarantee. These are preservation observations, not a
 speed comparison or power-loss test.
 
-### Remaining macOS acceptance
+### Privileged macOS ownership acceptance (2026-12-19)
 
-Only the native privileged ownership branches remain unrun. Noninteractive sudo
-requires a password on this host. Build the test executable as the ordinary user,
-then run the two foreign-owner clone branches and the explicit staging case as
-root from the repository root:
+The privileged branches passed on macOS 27.2.0, Darwin 27.2.0, ARM64, APFS on
+`/System/Volumes/Data`, after one `sudo -v` primed the cached credential
+window (`/etc/sudoers.d/josh-sudo-cache`, `timestamp_timeout=60`,
+`timestamp_type=global`). The test executable was built as uid 502, then run
+as root from the repository root:
 
 ```sh
 ish_native_test=$(
@@ -341,14 +344,26 @@ sudo "$ish_native_test" clone_declines --nocapture
 sudo "$ish_native_test" --exact private_directory_prepares_foreign_owned_staging_directory --ignored --nocapture
 ```
 
-The clone cases exercise foreign ownership by dropping credentials in isolated
-children. An ordinary-user run cannot establish those root-only branches.
+| Acceptance | Command and observed result |
+| --- | --- |
+| Foreign-owner clone declines | `sudo "$ish_native_test" clone_declines --nocapture` — 2 passed, 0 failed. Both credential-dropping children (uid 501) declined before creation. |
+| Foreign-owned staging | `sudo "$ish_native_test" --exact private_directory_prepares_foreign_owned_staging_directory --ignored --nocapture` — 1 passed, 0 failed. |
+| Ordinary-user suite | `cargo test -p ish-fs --test native_macos` — 26 passed, 0 failed, 1 ignored (the root-only staging case). Strict Clippy on the test target passed. |
+
+The first root run failed: the credential-dropped child could not traverse
+the fixture, because the fixture lived under the invoking user's `0700` home
+(`/Users/josh`) and the root-created fixture directory inherited a restrictive
+mode. `Fixture::new` now places root-run fixtures under `TMPDIR` (or `/tmp`)
+and makes the fixture directory `0755`; ordinary-user runs are unchanged and
+still use `.work/tmp`. The clone cases exercise foreign ownership by dropping
+credentials in isolated children. An ordinary-user run cannot establish those
+root-only branches.
 
 ## Remaining native evidence
 
 | Deferred run | Setup and acceptance condition |
 | --- | --- |
-| Native macOS | [ISH-45](../TODO.md) retains only privileged ownership acceptance. The accepted restrictive-umask boundary, complete ordinary-user workspace/integrated gates, native cases, and utility comparison are recorded above. |
+| Native macOS | Privileged ownership acceptance passed on 2026-12-19 (see above). The accepted restrictive-umask boundary, complete ordinary-user workspace/integrated gates, native cases, and utility comparison are recorded above. |
 
 The repair run passed native x86_64 musl workspace checks, strict Clippy, Rust
 and PTY tests, conformance, semantic verification, and shift refinement.

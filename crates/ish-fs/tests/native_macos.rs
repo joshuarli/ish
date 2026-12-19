@@ -56,17 +56,33 @@ struct Fixture(PathBuf);
 
 impl Fixture {
     fn new() -> Self {
-        let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(2)
-            .expect("ish-fs workspace root");
-        let parent = workspace.join(".work/tmp");
+        // The privileged clone cases drop to uid 501 in a child and open the
+        // fixture by path, so the fixture must sit outside the invoking
+        // user's 0700 home: /Users/<name> blocks traversal for any other
+        // uid. Root runs therefore use TMPDIR (or /tmp), which has no such
+        // ancestor; ordinary runs keep .work/tmp.
+        let parent = if unsafe { libc::geteuid() } == 0 {
+            std::env::var_os("TMPDIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/tmp"))
+        } else {
+            let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .ancestors()
+                .nth(2)
+                .expect("ish-fs workspace root");
+            workspace.join(".work/tmp")
+        };
         std_fs::create_dir_all(&parent).expect("create fixture parent");
         loop {
             let index = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
             let path = parent.join(format!("ish-native-macos-{}-{index}", std::process::id()));
             match std_fs::create_dir(&path) {
-                Ok(()) => return Self(path),
+                Ok(()) => {
+                    // The credential-dropped child reaches the fixture by
+                    // path; a root-created 0700 directory would block it.
+                    let _ = std_fs::set_permissions(&path, std_fs::Permissions::from_mode(0o755));
+                    return Self(path);
+                }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => panic!("create fixture: {error}"),
             }
