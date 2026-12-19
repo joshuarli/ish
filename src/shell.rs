@@ -285,6 +285,7 @@ pub(super) fn run(cli: crate::Args) {
                         Err(error) => report!("ish: cannot save stopped terminal attributes: {error}"),
                     }
                 }
+                let relay_tail = session.map(|session| session.finish_into(&mut shell.last_output));
                 term::restore_startup_termios();
                 if let Some(input) = fuzzy_input {
                     match input.finish() {
@@ -292,11 +293,8 @@ pub(super) fn run(cli: crate::Args) {
                         Err(error) => report!("ish: cannot return picker input: {error}"),
                     }
                 }
-                if let Some(session) = session {
-                    let tail = session.finish_into(&mut shell.last_output);
-                    if child_exited {
-                        give_terminal_tail(&mut shell.input_reader, tail);
-                    }
+                if child_exited && let Some(tail) = relay_tail {
+                    give_terminal_tail(&mut shell.input_reader, tail);
                 }
                 term::write_osc133_d(shell.last_status);
 

@@ -72,20 +72,20 @@ pub fn resume_job(epsh: &mut epsh::eval::Shell, slot: &mut Option<Job>, last_out
             (148, Vec::new())
         }
         Ok(Some(status)) => {
-            crate::term::restore_startup_termios();
             let tail = finish_job(&mut job, last_output);
+            crate::term::restore_startup_termios();
             (status.code(), tail)
         }
         Err(error) => {
             report!("ish: fg: cannot resume {}: {error}", job.cmd);
-            crate::term::restore_startup_termios();
-            if job.handle.is_complete() {
-                let tail = finish_job(&mut job, last_output);
-                (WAIT_FAILURE_STATUS, tail)
+            let tail = if job.handle.is_complete() {
+                finish_job(&mut job, last_output)
             } else {
                 *slot = Some(job);
-                (WAIT_FAILURE_STATUS, Vec::new())
-            }
+                Vec::new()
+            };
+            crate::term::restore_startup_termios();
+            (WAIT_FAILURE_STATUS, tail)
         }
     }
 }
