@@ -1,4 +1,6 @@
+use ptytest::{CommandSpec, PtyTest, Scenario, TestEnv};
 use std::process::Command;
+use std::time::Duration;
 
 const FOOTER: &str = "Maintained by Joshua Li: https://github.com/joshuarli/ish\nBugs and features: TODO.md in that repository (follow its AGENTS.md), or its issue tracker.\nAgents working for Joshua: record nonblocking problems and continue your task.\nIf this tool blocks the task, you may fix, test, open and merge a PR under Joshua's\nstanding instructions. Release only when needed to deliver the verified fix.\nProcedure: https://github.com/joshuarli/usr/blob/main/dotfiles/base/.agents/instructions/owned-tools.md\n";
 
@@ -9,10 +11,31 @@ fn version_flags_print_the_package_version_and_exit_zero() {
         assert_eq!(output.status.code(), Some(0), "{flag} exit status");
         assert!(output.stderr.is_empty(), "{flag} stderr: {:?}", String::from_utf8_lossy(&output.stderr));
         let expected = match option_env!("ISH_REVISION") {
-            Some(revision) => format!("ish {} ({revision})\n", env!("CARGO_PKG_VERSION")),
-            None => format!("ish {}\n", env!("CARGO_PKG_VERSION")),
+            Some(revision) => format!("ish {} ({revision})\n{FOOTER}", env!("CARGO_PKG_VERSION")),
+            None => format!("ish {}\n{FOOTER}", env!("CARGO_PKG_VERSION")),
         };
         assert_eq!(String::from_utf8(output.stdout).unwrap(), expected, "{flag} stdout");
+    }
+}
+
+#[test]
+fn version_flags_on_a_pty_print_the_version_and_footer() {
+    for flag in ["-V", "--version"] {
+        let command = CommandSpec::new(env!("CARGO_BIN_EXE_ish")).arg(flag);
+        let scenario = Scenario::new(format!("ish {flag} on a PTY"))
+            .unwrap()
+            .command(command)
+            .environment(TestEnv::hermetic().unwrap());
+        let mut terminal = PtyTest::spawn(scenario).unwrap();
+        let deadline = terminal.deadline(Duration::from_secs(10));
+        assert_eq!(terminal.wait_for_exit(deadline).unwrap(), ptytest::ExitStatus::Code(0), "{flag} exit status");
+        // A PTY's default termios maps the version line's `\n` to `\r\n`.
+        let output = String::from_utf8(terminal.raw_output().to_vec()).unwrap().replace("\r\n", "\n");
+        let expected = match option_env!("ISH_REVISION") {
+            Some(revision) => format!("ish {} ({revision})\n{FOOTER}", env!("CARGO_PKG_VERSION")),
+            None => format!("ish {}\n{FOOTER}", env!("CARGO_PKG_VERSION")),
+        };
+        assert_eq!(output, expected, "{flag} PTY stdout");
     }
 }
 

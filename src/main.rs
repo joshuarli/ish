@@ -65,7 +65,7 @@ fn parse_args() -> Args {
     match parse(std::env::args_os().skip(1)) {
         Ok(Parsed::Run(args)) => args,
         Ok(Parsed::Help) => { print_help(); std::process::exit(0); }
-        Ok(Parsed::Version) => { println!("{}", version_line()); std::process::exit(0); }
+        Ok(Parsed::Version) => { println!("{}\n{FOOTER}", version_line()); std::process::exit(0); }
         Err(error) => {
             report!("{error}");
             if error == "ish: this shell is interactive-only and does not run scripts" {
