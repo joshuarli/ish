@@ -4853,12 +4853,16 @@ fn output_beyond_the_capture_limit_still_reaches_the_terminal_and_the_shell_cont
 #[test]
 fn output_left_in_the_relay_when_the_command_exits_keeps_its_line_endings() {
     let sh = PtyShell::spawn();
-    sh.type_str("seq 1 15000");
+    // Large enough to fill the real terminal, small enough for the capture terminal to hold the rest,
+    // so the command exits while the relay is still blocked.
+    sh.type_str("seq 1 6000");
     sh.enter();
     std::thread::sleep(std::time::Duration::from_secs(1));
-    let output = sh.wait_for("15000\r", 20000);
+    let output = sh.wait_for("6000\r", 20000);
     sh.wait_for_prompt_after_line_advance(5000);
-    assert!(!output.contains("\r\r\n"), "the relayed tail was translated twice");
+    // macOS itself doubles a lone carriage return when a terminal's queue fills inside a line ending,
+    // so only consecutive doubled endings show that ish translated the tail again.
+    assert!(!output.contains("5998\r\r\n5999\r\r\n"), "the relayed tail was translated twice");
 }
 
 /// Paste a 9 KiB payload via bracketed paste and verify the shell
