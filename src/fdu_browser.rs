@@ -29,6 +29,8 @@ const MAX_DELETE_EVENTS_PER_TICK: usize = 32;
 const WAITING_FOR_ACCESS: &str =
     "Waiting for macOS to allow access: answer its privacy prompt, or grant this terminal Full Disk Access.";
 const INPUT_POLL_INTERVAL: Duration = Duration::from_millis(20);
+/// While deleting, an idle tick waits this long for a worker event before checking input again.
+const DELETE_EVENT_WAIT: Duration = Duration::from_millis(20);
 /// While scanning, an idle tick waits this long for the next scan event rather than for input,
 /// so the scanner is never left blocked on a full channel while the interface sleeps.
 const SCAN_EVENT_WAIT: Duration = Duration::from_millis(1);
@@ -153,14 +155,12 @@ impl DeleteRun {
         }
     }
 
-    fn finish(&mut self) -> Result<(Vec<DeleteOutcome>, Option<String>), String> {
-        let worker_result = self.worker.take().map(JoinHandle::join);
+    /// Join the worker and return every outcome it reported, even if it then failed.
+    fn finish(&mut self) -> (Vec<DeleteOutcome>, Option<String>) {
+        let crashed = self.worker.take().is_some_and(|worker| worker.join().is_err());
         self.receiver.take();
-        match worker_result {
-            Some(Ok(())) => Ok((std::mem::take(&mut self.outcomes), self.failure.take())),
-            Some(Err(_)) => Err("deletion worker terminated unexpectedly".to_owned()),
-            None => Ok((std::mem::take(&mut self.outcomes), self.failure.take())),
-        }
+        let failure = self.failure.take().or_else(|| crashed.then(|| "deletion worker terminated unexpectedly".to_owned()));
+        (std::mem::take(&mut self.outcomes), failure)
     }
 
     fn cancel(&self) {
@@ -1823,11 +1823,12 @@ fn run_session(
             break;
         }
         let text_input = matches!(&model.dialog, DialogState::Filter(_));
-        let input_poll_interval = if matches!(&phase, AppPhase::Scanning(_) | AppPhase::Deleting(_)) {
-            Duration::ZERO
-        } else {
-            INPUT_POLL_INTERVAL
+        let waits_for_worker = match &phase {
+            AppPhase::Scanning(_) => model.pending_delete.is_none(),
+            AppPhase::Deleting(_) => true,
+            AppPhase::Ready => false,
         };
+        let input_poll_interval = if waits_for_worker { Duration::ZERO } else { INPUT_POLL_INTERVAL };
         let waiting = profile.timer();
         let intent = match fdu_tui::poll_intent(input_poll_interval, text_input) {
             Ok(intent) => intent,
@@ -1971,7 +1972,7 @@ fn run_session(
             && let Some(receiver) = worker.receiver.as_ref() {
             for index in 0..MAX_DELETE_EVENTS_PER_TICK {
                 let received = if index == 0 && !input_changed {
-                    wait_for_event(receiver, INPUT_POLL_INTERVAL)
+                    wait_for_event(receiver, DELETE_EVENT_WAIT)
                 } else {
                     receiver.try_recv()
                 };
@@ -2011,10 +2012,8 @@ fn run_session(
                     profile.delete_worker = Some(worker.started.elapsed());
                     let skipped = worker.skipped;
                     let paused_scan = worker.paused_scan.take();
-                    match worker.finish() {
-                        Ok((outcomes, failure)) => (outcomes, failure, skipped, paused_scan),
-                        Err(error) => (Vec::new(), Some(error), skipped, paused_scan),
-                    }
+                    let (outcomes, failure) = worker.finish();
+                    (outcomes, failure, skipped, paused_scan)
                 }
                 _ => (Vec::new(), None, 0, None),
             };
@@ -2077,6 +2076,26 @@ mod tests {
     use std::sync::Arc;
 
     static TEMP_ID: AtomicUsize = AtomicUsize::new(0);
+
+    #[test]
+    fn crashed_deletion_worker_keeps_the_outcomes_it_reported() {
+        let mut run = super::DeleteRun {
+            receiver: None,
+            cancelled: Arc::default(),
+            worker: Some(std::thread::spawn(|| std::panic::resume_unwind(Box::new("crash")))),
+            outcomes: vec![DeleteOutcome { node: NodeId::from_index(1).unwrap(), kind: OutcomeKind::Deleted, message: None }],
+            failure: None,
+            completed: 1,
+            total: 2,
+            skipped: 0,
+            started: std::time::Instant::now(),
+            paused_scan: None,
+        };
+        let (outcomes, failure) = run.finish();
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].kind, OutcomeKind::Deleted);
+        assert!(failure.unwrap().contains("terminated unexpectedly"));
+    }
 
     #[test]
     fn deletion_wait_distinguishes_idle_completion_and_disconnect() {
