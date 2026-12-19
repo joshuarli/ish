@@ -1,5 +1,5 @@
-use fdu_core::{EntryType, FileIdentity, NodeId, NodeStatus, Tree};
-use fdu_delete::{create_plan, execute, DeleteEvent, DeleteOutcome, OutcomeKind};
+use fdu_core::{EntryType, ExclusionReason, FileIdentity, NodeId, NodeStatus, Tree};
+use fdu_delete::{create_browser_plan, create_plan, execute, DeleteEvent, DeleteOutcome, OutcomeKind};
 use std::fs;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
@@ -37,7 +37,24 @@ fn new_tree(root: &Path) -> Tree {
 }
 
 fn append(tree: &mut Tree, parent: NodeId, name: &[u8], entry_type: EntryType, identity: FileIdentity) -> NodeId {
-    tree.append(parent, name, entry_type, identity, 1, 0, 0, NodeStatus::Complete).unwrap()
+    append_with(tree, parent, name, entry_type, identity, NodeStatus::Complete)
+}
+
+fn append_with(tree: &mut Tree, parent: NodeId, name: &[u8], entry_type: EntryType, identity: FileIdentity, status: NodeStatus) -> NodeId {
+    let node = tree.append(parent, name, entry_type, identity, 1, 0, 0, status).unwrap();
+    assert!(tree.add_to_ancestors(parent, 0, 0, 1));
+    node
+}
+
+const CHILD: &str = "FDU_DELETE_TEST_CHILD";
+
+fn passed_in_child(test: &str) -> bool {
+    if std::env::var_os(CHILD).is_some() {
+        return false;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", test, "--nocapture"]).env(CHILD, "1").output().unwrap();
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    true
 }
 
 fn append_to_root(tree: &mut Tree, name: &[u8], entry_type: EntryType, identity: FileIdentity) -> NodeId {
@@ -228,6 +245,74 @@ fn idle_tree_cancellation_during_split_siblings_matches_the_disk() {
 }
 
 #[test]
+fn idle_tree_handles_deep_trees_within_a_small_descriptor_limit() {
+    const LEVELS: usize = 120;
+    const FILES: usize = 10;
+    const PROTECTED_LEVEL: usize = 40;
+    const SWAPPED_LEVEL: usize = 90;
+    const REPLACED_LEVEL: usize = 100;
+    if passed_in_child("idle_tree_handles_deep_trees_within_a_small_descriptor_limit") {
+        return;
+    }
+    let scratch = Scratch::new("idle-deep");
+    let root = &scratch.0;
+    let mut tree = new_tree(root);
+    let mut parent = tree.root();
+    let mut path = root.clone();
+    let mut directories = Vec::new();
+    for _ in 0..LEVELS {
+        path = path.join("d");
+        parent = add_directory(&mut tree, parent, &path, FILES);
+        directories.push((parent, path.clone()));
+    }
+    let (protected_parent, protected_path) = &directories[PROTECTED_LEVEL];
+    let protected = protected_path.join("mount");
+    fs::create_dir(&protected).unwrap();
+    append_with(&mut tree, *protected_parent, b"mount", EntryType::Directory, identity(root), NodeStatus::Excluded(ExclusionReason::MountBoundary));
+    let (replaced_parent, replaced_path) = &directories[REPLACED_LEVEL];
+    let replaced = tree.children(*replaced_parent).next().unwrap();
+    fs::write(root.join("incoming"), b"new").unwrap();
+    fs::rename(root.join("incoming"), replaced_path.join("f0")).unwrap();
+    let (swapped_parent, swapped_path) = (directories[SWAPPED_LEVEL].0, directories[SWAPPED_LEVEL].1.join("swapped"));
+    let swapped = add_directory(&mut tree, swapped_parent, &swapped_path, 1);
+    let swapped_file = tree.children(swapped).next().unwrap();
+    fs::rename(&swapped_path, root.join("original")).unwrap();
+    fs::create_dir(&swapped_path).unwrap();
+    let plan = create_browser_plan(Arc::new(tree), &[directories[0].0]).unwrap().for_idle_tree();
+    let planned = plan.operation_count();
+    let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile);
+    rustix::process::setrlimit(rustix::process::Resource::Nofile, rustix::process::Rlimit { current: Some(48), ..limit }).unwrap();
+
+    let outcomes = execute_plan(root, plan, false);
+
+    rustix::process::setrlimit(rustix::process::Resource::Nofile, limit).unwrap();
+    let outcomes = outcomes.unwrap();
+
+    let kinds: std::collections::HashMap<_, _> = outcomes.iter().map(|outcome| (outcome.node.index(), outcome.kind)).collect();
+    assert_eq!((outcomes.len(), kinds.len()), (planned, planned));
+    assert_eq!(kinds[&replaced.index()], OutcomeKind::Changed);
+    assert_eq!(kinds[&swapped.index()], OutcomeKind::Changed);
+    assert_eq!(kinds[&swapped_file.index()], OutcomeKind::Failed);
+    assert_eq!(entries(&root.join("original")), ["f0"]);
+    for (level, (directory, path)) in directories.iter().enumerate() {
+        let expected: &[&str] = match level {
+            PROTECTED_LEVEL => &["d", "mount"],
+            SWAPPED_LEVEL => &["d", "swapped"],
+            REPLACED_LEVEL => &["f0"],
+            _ if level < REPLACED_LEVEL => &["d"],
+            _ => {
+                assert!(!path.exists());
+                assert_eq!(kinds[&directory.index()], OutcomeKind::Deleted);
+                continue;
+            }
+        };
+        assert_eq!(entries(path), expected, "level {level}");
+        let kind = (level > PROTECTED_LEVEL).then_some(OutcomeKind::Failed);
+        assert_eq!(kinds.get(&directory.index()).copied(), kind, "level {level}");
+    }
+}
+
+#[test]
 fn idle_tree_respects_root_lock_and_preexisting_cancellation() {
     use std::os::fd::AsFd;
     let scratch = Scratch::new("idle-lock");
@@ -249,14 +334,7 @@ fn idle_tree_respects_root_lock_and_preexisting_cancellation() {
 
 #[test]
 fn restrictive_umask_permits_idle_deletion_without_weakening_the_journal() {
-    const CHILD: &str = "FDU_DELETE_UMASK_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "restrictive_umask_permits_idle_deletion_without_weakening_the_journal", "--nocapture"])
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    if passed_in_child("restrictive_umask_permits_idle_deletion_without_weakening_the_journal") {
         return;
     }
     let scratch = Scratch::new("umask");

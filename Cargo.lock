@@ -212,6 +212,7 @@ dependencies = [
  "fdu-core",
  "fdu-posix",
  "hashbrown",
+ "libc",
  "rayon",
  "rustc-hash",
  "rustix",

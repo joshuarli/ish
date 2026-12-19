@@ -483,6 +483,8 @@ pub fn execute(
     posix::run(root, plan, cancelled, sender);
 }
 
+mod idle;
+
 mod posix {
     use fdu_posix::quarantine;
     use fdu_posix::identity::{DIRECTORY_FLAGS, MountIdentity, directory_state, identity, entry_type, retry_errno};
@@ -501,8 +503,8 @@ mod posix {
 
     
     
-    struct DirContext {
-        fd: OwnedFd,
+    pub(super) struct DirContext {
+        pub(super) fd: OwnedFd,
         node: NodeId,
     }
 
@@ -514,17 +516,10 @@ mod posix {
         ancestry: Arc<[quarantine::Ancestor]>,
     }
 
-    #[derive(Clone, Copy, Eq, PartialEq)]
-    enum SiblingWalk {
-        Sequential,
-        Split,
-    }
-
-    struct Deletion<'a> {
-        tree: &'a Tree,
-        disposition: Option<&'a [Disposition]>,
+    pub(super) struct Deletion<'a> {
+        pub(super) tree: &'a Tree,
+        pub(super) disposition: Option<&'a [Disposition]>,
         quarantine: Option<&'a quarantine::Session>,
-        protection: Protection,
         root_mount: MountIdentity,
         cancelled: &'a AtomicBool,
         sender: &'a SyncSender<DeleteEvent>,
@@ -578,7 +573,6 @@ mod posix {
             tree,
             disposition: plan.disposition.as_deref(),
             quarantine: quarantine.as_ref(),
-            protection: plan.protection,
             root_mount,
             cancelled: &cancelled,
             sender: &sender,
@@ -608,8 +602,9 @@ mod posix {
                 return;
             }
         };
+        let idle_tree = plan.protection == Protection::IdleTree;
         let pool = match rayon::ThreadPoolBuilder::new()
-            .num_threads(DELETE_THREADS)
+            .num_threads(if idle_tree { super::idle::WORKERS } else { DELETE_THREADS })
             .thread_name(|index| format!("fdu-delete-{index}"))
             .build()
         {
@@ -624,15 +619,24 @@ mod posix {
         // index order to keep deletion request order reproducible.
         let mut groups: Vec<(usize, Vec<NodeId>)> = groups.into_iter().collect();
         groups.sort_unstable_by_key(|&(parent, _)| parent);
-        pool.scope(|scope| {
-            for (parent, selected) in groups {
-                let root_context = Arc::clone(&root_context);
-                scope.spawn(move |scope| {
-                    let parent = NodeId::from_index(parent).expect("indexed parent");
-                    delete_group(deletion, &root_context, parent, selected, scope);
-                });
-            }
-        });
+        if idle_tree {
+            let walk = super::idle::Walk(deletion);
+            pool.install(|| {
+                for (parent, selected) in groups {
+                    walk.delete(&root_context, NodeId::from_index(parent).expect("indexed parent"), selected);
+                }
+            });
+        } else {
+            pool.scope(|scope| {
+                for (parent, selected) in groups {
+                    let root_context = Arc::clone(&root_context);
+                    scope.spawn(move |scope| {
+                        let parent = NodeId::from_index(parent).expect("indexed parent");
+                        delete_group(deletion, &root_context, parent, selected, scope);
+                    });
+                }
+            });
+        }
         drop(pool);
 
         if deletion.receiver_gone.load(Ordering::Relaxed) {
@@ -661,15 +665,15 @@ mod posix {
     }
 
     impl Deletion<'_> {
-        fn stopped(&self) -> bool {
+        pub(super) fn stopped(&self) -> bool {
             self.cancelled.load(Ordering::Relaxed) || self.receiver_gone.load(Ordering::Relaxed) || self.quarantine.is_some_and(|session| session.recovery_required())
         }
 
-        fn record(&self, node: NodeId, kind: OutcomeKind, message: Option<String>) {
+        pub(super) fn record(&self, node: NodeId, kind: OutcomeKind, message: Option<String>) {
             self.record_many(std::iter::once(DeleteOutcome { node, kind, message }));
         }
 
-        fn record_many(&self, pending: impl Iterator<Item = DeleteOutcome>) {
+        pub(super) fn record_many(&self, pending: impl Iterator<Item = DeleteOutcome>) {
             let mut remaining = pending.peekable();
             while remaining.peek().is_some() {
                 let mut count = 0;
@@ -722,7 +726,7 @@ mod posix {
 
         
         
-        fn record_below(&self, node: NodeId, kind: OutcomeKind, message: &str) {
+        pub(super) fn record_below(&self, node: NodeId, kind: OutcomeKind, message: &str) {
             let mut stack = vec![node];
             while let Some(current) = stack.pop() {
                 for child in self.tree.children(current) {
@@ -775,8 +779,7 @@ mod posix {
                     }
                 }
                 let context = Arc::clone(&context);
-                let siblings = if deletion.protection == Protection::IdleTree { SiblingWalk::Split } else { SiblingWalk::Sequential };
-                scope.spawn(move |_| delete_directory(deletion, context, node, siblings));
+                scope.spawn(move |_| delete_directory(deletion, context, node));
             } else {
                 batch.push(node);
                 if batch.len() >= DELETE_BATCH_SIZE {
@@ -792,7 +795,7 @@ mod posix {
         }
     }
 
-    fn open_context(
+    pub(super) fn open_context(
         deletion: &Deletion<'_>,
         root_context: &Arc<DirContext>,
         node: NodeId,
@@ -819,7 +822,7 @@ mod posix {
         Ok(Arc::new(DirContext { fd, node: current }))
     }
 
-    fn open_checked(
+    pub(super) fn open_checked(
         deletion: &Deletion<'_>,
         parent: BorrowedFd<'_>,
         node: NodeId,
@@ -853,7 +856,6 @@ mod posix {
         deletion: &Deletion<'_>,
         parent: Arc<DirContext>,
         node: NodeId,
-        siblings: SiblingWalk,
     ) {
         if deletion.stopped() {
             return;
@@ -868,30 +870,6 @@ mod posix {
             }
         };
         let mut stack = vec![directory_walk_frame(deletion.tree, deletion.disposition, node, parent.node, directory_ancestry(deletion.tree, node))];
-        if siblings == SiblingWalk::Split {
-            let children = &stack[0].children;
-            let first = children.partition_point(|&id| deletion.tree.record(id).expect("indexed child").entry_type != EntryType::Directory);
-            let directories = &children[first..];
-            if directories.len() >= 2 {
-                let context = Arc::new(DirContext { fd: current, node });
-                for files in children[..first].chunks(DELETE_BATCH_SIZE) {
-                    if deletion.stopped() { return; }
-                    delete_idle_files(deletion, context.fd.as_fd(), files);
-                }
-                let walk = |nodes: &[NodeId]| {
-                    for &child in nodes {
-                        if deletion.stopped() { break; }
-                        delete_directory(deletion, Arc::clone(&context), child, SiblingWalk::Sequential);
-                    }
-                };
-                let (left, right) = directories.split_at(directories.len() / 2);
-                rayon::join(|| walk(left), || walk(right));
-                if !deletion.stopped() && deletion.disposition.is_none_or(|d| d[node.index()] == Disposition::Remove) {
-                    remove_directory(deletion, parent.fd.as_fd(), node);
-                }
-                return;
-            }
-        }
         let mut batch: Vec<NodeId> = Vec::new();
 
         loop {
@@ -982,45 +960,12 @@ mod posix {
         }
     }
 
-    fn delete_idle_files(deletion: &Deletion<'_>, parent_fd: BorrowedFd<'_>, nodes: &[NodeId]) {
-        let mut pending = Vec::with_capacity(nodes.len());
-        for &node in nodes {
-            if deletion.stopped() { break; }
-            let record = deletion.tree.record(node).expect("indexed deletion target");
-            let name = deletion.tree.name(node).expect("indexed entry has name");
-            let (kind, message) = checked_unlink(parent_fd, name, record, Some(record.apparent_bytes));
-            pending.push(DeleteOutcome { node, kind, message });
-        }
-        if pending.iter().any(|o| o.kind == OutcomeKind::Deleted) {
-            let (kind, message) = sync_parent(parent_fd);
-            if kind != OutcomeKind::Deleted {
-                for entry in &mut pending {
-                    if entry.kind == OutcomeKind::Deleted {
-                        entry.kind = kind;
-                        entry.message = message.clone();
-                    }
-                }
-            }
-        }
-        deletion.record_many(pending.into_iter());
-    }
-
     fn delete_files_batch(
         deletion: &Deletion<'_>,
         parent_fd: BorrowedFd<'_>,
         ancestry: &Arc<[quarantine::Ancestor]>,
         batch: &mut Vec<NodeId>,
     ) {
-        if deletion.protection == Protection::IdleTree {
-            if batch.len() == DELETE_BATCH_SIZE {
-                let (left, right) = batch.split_at(DELETE_BATCH_SIZE / 2);
-                rayon::join(|| delete_idle_files(deletion, parent_fd, left), || delete_idle_files(deletion, parent_fd, right));
-            } else {
-                delete_idle_files(deletion, parent_fd, batch);
-            }
-            batch.clear();
-            return;
-        }
         let mut nodes = Vec::with_capacity(batch.len());
         let mut requests = Vec::with_capacity(batch.len());
         for node in batch.drain(..) {
@@ -1104,7 +1049,7 @@ mod posix {
         DirectoryWalkFrame { node, parent, children, next_child: 0, ancestry }
     }
 
-    fn open_parent_checked(
+    pub(super) fn open_parent_checked(
         deletion: &Deletion<'_>,
         child: BorrowedFd<'_>,
         parent: NodeId,
@@ -1176,7 +1121,7 @@ mod posix {
         if result.0 == OutcomeKind::Deleted { sync_parent(parent_fd) } else { result }
     }
 
-    fn checked_unlink(parent_fd: BorrowedFd<'_>, name: &[u8], record: &NodeRecord, expected_size: Option<u64>) -> (OutcomeKind, Option<String>) {
+    pub(super) fn checked_unlink(parent_fd: BorrowedFd<'_>, name: &[u8], record: &NodeRecord, expected_size: Option<u64>) -> (OutcomeKind, Option<String>) {
         if let Err(error) = quarantine::validate_name(name) {
             return (OutcomeKind::Failed, Some(error.to_string()));
         }
@@ -1221,7 +1166,7 @@ mod posix {
         (OutcomeKind::Deleted, None)
     }
 
-    fn sync_parent(parent_fd: BorrowedFd<'_>) -> (OutcomeKind, Option<String>) {
+    pub(super) fn sync_parent(parent_fd: BorrowedFd<'_>) -> (OutcomeKind, Option<String>) {
         match retry_errno(|| fs::fsync(parent_fd)) {
             Ok(()) => (OutcomeKind::Deleted, None),
             Err(error) if io::Error::from(error).kind() == io::ErrorKind::Unsupported => (OutcomeKind::Deleted, None),
