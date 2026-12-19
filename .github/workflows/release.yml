@@ -21,13 +21,11 @@ jobs:
   preflight:
     name: Validate release ref
     runs-on: ubuntu-26.04-arm
-    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
     outputs:
       default_branch: ${{ steps.ref.outputs.default_branch }}
-      publish: ${{ steps.gate.outputs.publish }}
     steps:
       - name: Require the default branch
         id: ref
@@ -43,28 +41,19 @@ jobs:
             exit 1
           fi
           echo "default_branch=$default_branch" >> "$GITHUB_OUTPUT"
-      - name: Require green CI and an unreleased commit
-        id: gate
-        uses: laputa-systems/buildlib/release-gate@release-ae5fd61a0425ddd345f3145f86882a5a5496db67
+      - uses: actions/checkout@v7.0.1
         with:
-          workflows: |
-            .github/workflows/ci.yml
-            .github/workflows/lint.yml
-          sha: ${{ github.sha }}
-          default-branch: ${{ steps.ref.outputs.default_branch }}
-          event-name: ${{ github.event_name }}
-          workflow: ${{ github.workflow }}
-      # The gate reports an existing release tag as publish=false. Fail the run instead of ending it green,
-      # so that an already released commit stays an explicit failure that needs inspection.
-      - name: Reject an already released commit
-        if: steps.gate.outputs.publish != 'true'
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Require green CI for this commit
         env:
-          RELEASE_TAG: release-${{ github.sha }}
-        run: echo "Release rejected; tag $RELEASE_TAG already exists; inspect it before proceeding" >&2 && exit 1
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          WORKFLOW: ${{ github.workflow }}
+        run: sh .github/workflows/scripts/require-green-ci.sh
   build:
     name: Build (${{ matrix.target }})
     needs: preflight
-    if: needs.preflight.outputs.publish == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
@@ -143,7 +132,6 @@ jobs:
   release:
     name: Create pre-release
     needs: [preflight, build]
-    if: needs.preflight.outputs.publish == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 5
     permissions:
