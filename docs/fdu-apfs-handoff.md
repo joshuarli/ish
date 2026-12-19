@@ -76,6 +76,78 @@ The [raw samples](../benches/fs/fdu-handoff/apfs-fast.csv) include an
 sweep finished, so it was rerun in full as `sweep2`. The partial run is
 excluded from the tables.
 
+## Lean fast deletion, 2026-12-19
+
+Fast deletion now has its own walker. It matched or beat the previous fast
+engine on wall time in five of six cases and used less CPU in all six. It beat
+native rm on wall time in every case. The wall targets of 0.50× flat and 0.60×
+wide were missed on the synthetic trees, as was 1.00× CPU except on the
+100,000-entry flat tree and the Cargo target. The evidence points to an APFS
+limit, so tuning stopped here.
+
+Ratios to native rm are paired within each round, then reduced to a median.
+CPU covers the deletion phase only, without the scan or terminal.
+
+| Tree | Entries | Rounds | Lean wall | Lean CPU | Previous wall | Previous CPU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Flat | 4,096 | 8 | 0.75× | 1.21× | 0.79× | 1.25× |
+| Wide | 4,096 | 8 | 0.67× | 1.22× | 0.75× | 1.47× |
+| Flat | 100,000 | 4 | 0.56× | 1.01× | 0.62× | 1.07× |
+| Wide | 100,000 | 4 | 0.68× | 1.30× | 0.64× | 1.70× |
+| Deep | 50,000 | 8 | 0.58× | 1.10× | 0.63× | 1.16× |
+| Mixed | 100,000 | 4 | 0.66× | 1.24× | 0.68× | 1.52× |
+| Cargo target copy | 5,314 | 6 | 0.56× | 0.99× | — | — |
+| Wide | 1,000,000 | 2 | 0.69× | 1.27× | — | — |
+
+The host was busy (load 8–11 on 10 cores), so use the ratios and not the
+absolute times. The [raw samples](../benches/fs/fdu-handoff/apfs-lean.csv) name
+each run. The last few 4,096-entry and deep rounds of `sizes` overlapped
+another benchmark. The previous engine ran from a build with experiment
+switches, which adds a few percent of user CPU.
+
+| Experiment | Result | Decision |
+| --- | --- | --- |
+| Skip parent `fsync` | No consistent change: 0.65× against 0.63× mixed, 0.65× against 0.62× wide, 0.57× against 0.62× flat | Rejected. Durability before reporting stays, so the contract is unchanged |
+| Unsorted arena order | About 10% slower than inode order | Rejected |
+| One worker | 0.87–0.95× CPU, 0.75–0.88× wall | Rejected on wall time |
+| Three or four workers | At 30,000 entries, 0.58–0.60× wall against 0.57–0.65× for two, with CPU up to 1.92× | Rejected. Deep trees alone gained, 0.50× against 0.61× |
+| Split grain of 256, 1,024 or a share of the tree | No difference | Fixed at 512 entries |
+| Keep eight ancestor descriptors | No difference from one | Rejected |
+| Skip the check before unlink | Saved 2–8% CPU in a diagnostic build | Rejected. The check is required |
+
+**Remaining bottleneck.** About 98% of deletion CPU is kernel time. The walker
+issues one `fstatat` and one `unlinkat` per entry, plus opens and syncs per
+directory. A second worker adds roughly 20–30% CPU through contention in the
+kernel, and more workers mostly add contention. Buffers and bookkeeping in user
+space cannot close the gap.
+
+Reproduce a case from the repository root on an APFS volume:
+
+```sh
+cargo run --release -p fdu-delete --example fast_bench -- wide 100000 4 rm fast
+cargo run --release -p fdu-delete --example fast_bench -- "copy:$PWD/target" 1 6 rm fast
+```
+
+### Linux ext4
+
+The same walker passed all `fdu-delete` tests on Linux ARM64 musl. In a Linux
+VM on ext4 with 30,000 entries and six rounds, parent syncs decided the
+result. Ratios are to GNU coreutils `rm -rf`. The host was a VM on the same
+busy Mac, so treat this as a direction, not a qualification.
+
+| Tree | Wall | Wall without `fsync` | CPU | CPU without `fsync` |
+| --- | ---: | ---: | ---: | ---: |
+| Flat | 1.66× | 0.73× | 1.37× | 1.43× |
+| Wide | 1.61× | 0.54× | 1.08× | 1.08× |
+| Mixed | 2.03× | 0.51× | 1.02× | 1.02× |
+| Deep | 18.46× | 0.58× | 2.08× | 1.14× |
+
+Fast deletion on Linux is only worthwhile with non-durable unlink, the
+guarantee `rm` gives. That changes the contract and the Linux default, so it
+needs an owner decision. Linux keeps guarded deletion. The
+[raw samples](../benches/fs/fdu-handoff/linux-lean.csv) also cover one and four
+workers.
+
 ## Original guarded qualification
 
 The original experiment combined the bookkeeping from #95 and guarded

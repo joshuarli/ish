@@ -144,9 +144,11 @@ and independent actual-removal versus synchronization outcomes.
 
 The macOS browser selects checked unlink for idle trees unless the user
 requests guarded deletion or read-only browsing. The direct path shares
-the root lock and recovery check. It splits sibling directories once at
-the selected root and splits full file batches in two on the existing
-deletion pool. The browser waits for worker events between input checks
+the root lock, recovery check and outcome reporting with guarded deletion
+but has its own walker in `crates/fdu-delete/src/idle.rs`. Two workers
+remove children in inode order and split work by indexed entry count.
+Each walk holds one open directory, and nested splits are capped so deep
+trees stay within the descriptor limit. The browser waits for worker events between input checks
 so completion can wake the browser without another keystroke.
 
 Recovery validates owner, mount, ancestry, identity, and versioned records. It
