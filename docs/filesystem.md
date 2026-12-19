@@ -428,8 +428,10 @@ writer can replace a name or move an open directory between operations.
 There is no private capture or recovery journal for fast deletion, so a
 restrictive umask does not prevent it.
 Esc requests cancellation. In-flight removals can finish and completed
-removals stay deleted. The worker syncs each group of file removals
-before reporting outcomes and reports sync failures separately.
+removals stay deleted. On macOS the worker syncs each group of removals
+before reporting outcomes and reports sync failures separately. On Linux
+the fast engine does not sync, like `rm`, so a system crash can bring
+back reported removals. The Linux browser does not offer it yet.
 After an interruption, rescan to see what remains.
 
 ## Recovery limits

@@ -143,8 +143,9 @@ busy Mac, so treat this as a direction, not a qualification.
 | Deep | 18.46× | 0.58× | 2.08× | 1.14× |
 
 Fast deletion on Linux is only worthwhile with non-durable unlink, the
-guarantee `rm` gives. That changes the contract and the Linux default, so it
-needs an owner decision. Linux keeps guarded deletion. The
+guarantee `rm` gives. The owner accepted that on 2026-12-19, so the fast
+engine skips parent syncs on Linux. The Linux browser keeps guarded deletion
+until a native host confirms these ratios. The
 [raw samples](../benches/fs/fdu-handoff/linux-lean.csv) also cover one and four
 workers.
 

@@ -8,6 +8,8 @@ pub(super) const WORKERS: usize = 2;
 const REPORT_ENTRIES: usize = 256;
 const SPLIT_ENTRIES: usize = 512;
 const MAX_NESTED_SPLITS: usize = 16;
+// Directory fsync costs little on APFS but dominates deletion on ext4, where rm does not sync either.
+const SYNC_BEFORE_REPORT: bool = cfg!(target_os = "macos");
 
 struct Frame {
     node: NodeId,
@@ -150,7 +152,7 @@ impl Walk<'_> {
     }
 
     fn report(&self, parent: BorrowedFd<'_>, outcomes: &mut Vec<DeleteOutcome>) {
-        if outcomes.iter().any(|outcome| outcome.kind == OutcomeKind::Deleted) {
+        if SYNC_BEFORE_REPORT && outcomes.iter().any(|outcome| outcome.kind == OutcomeKind::Deleted) {
             let (kind, message) = sync_parent(parent);
             if kind != OutcomeKind::Deleted {
                 for outcome in outcomes.iter_mut().filter(|outcome| outcome.kind == OutcomeKind::Deleted) {
