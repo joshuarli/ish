@@ -65,7 +65,7 @@ fn crash_batch_child() {
         .collect();
     let results = session.remove_batch(fd.as_fd(), requests, |point| {
         if format!("{point:?}") == boundary {
-            println!("ready");
+            println!("fdu-group-ready");
             std::io::stdout().flush().unwrap();
             loop { std::thread::park(); }
         }
@@ -75,40 +75,162 @@ fn crash_batch_child() {
     panic!("crash boundary was not reached");
 }
 
+fn prepare_group() -> Fixture {
+    let fixture = Fixture::new();
+    for name in ["source-a", "source-b", "source-c"] {
+        fs::write(fixture.0.join(name), name.as_bytes()).unwrap();
+    }
+    fs::write(fixture.0.join("untouched"), b"kept").unwrap();
+    fixture
+}
+
+fn interrupt_group(boundary: Boundary) -> Fixture {
+    let fixture = prepare_group();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "crash_batch_child", "--ignored", "--nocapture"])
+        .env("ISH32_CRASH_ROOT", &fixture.0)
+        .env("ISH32_CRASH_BOUNDARY", format!("{boundary:?}"))
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = std::io::BufReader::new(child.stdout.take().unwrap());
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    let reader = std::thread::spawn(move || {
+        let mut line = String::new();
+        let ready = loop {
+            match output.read_line(&mut line) {
+                Ok(0) | Err(_) => break false,
+                Ok(_) if line.split_ascii_whitespace().last() == Some("fdu-group-ready") => break true,
+                Ok(_) => line.clear(),
+            }
+        };
+        let _ = send.send(ready);
+    });
+    let ready = receive.recv_timeout(std::time::Duration::from_secs(15));
+    let stopped = child.kill();
+    let status = child.wait().unwrap();
+    reader.join().unwrap();
+    assert_eq!(ready, Ok(true), "child did not reach {boundary:?}");
+    stopped.unwrap();
+    assert!(!status.success());
+    fixture
+}
+
+fn verify_group_replay(fixture: &Fixture, removed: usize) {
+    let root = fixture.root();
+    let result = Session::check_recovery(root.as_fd());
+    assert!(result.unwrap_err().to_string().contains("interrupted deletion recovered"));
+    for (index, name) in ["source-a", "source-b", "source-c"].into_iter().enumerate() {
+        if index < removed {
+            assert_eq!(fs::read(fixture.0.join(name)).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        } else {
+            assert_eq!(fs::read(fixture.0.join(name)).unwrap(), name.as_bytes());
+        }
+    }
+    assert_eq!(fs::read(fixture.0.join("untouched")).unwrap(), b"kept");
+    assert_eq!(fs::read_dir(&fixture.0).unwrap().count(), 4 - removed);
+    Session::check_recovery(root.as_fd()).unwrap();
+}
+
 #[test]
 fn killed_batch_restores_every_unlinked_capture() {
-    for boundary in [Boundary::IntentPublished, Boundary::BeforeCapture, Boundary::BeforeUnlink] {
-        let fixture = Fixture::new();
-        for name in ["source-a", "source-b", "source-c"] {
-            fs::write(fixture.0.join(name), name.as_bytes()).unwrap();
-        }
-        fs::write(fixture.0.join("untouched"), b"kept").unwrap();
-        let mut child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "crash_batch_child", "--ignored", "--nocapture"])
-            .env("ISH32_CRASH_ROOT", &fixture.0)
-            .env("ISH32_CRASH_BOUNDARY", format!("{boundary:?}"))
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut output = std::io::BufReader::new(child.stdout.take().unwrap());
-        let mut line = String::new();
-        loop {
-            assert_ne!(output.read_line(&mut line).unwrap(), 0, "child ended before {boundary:?}");
-            if line.trim() == "ready" { break; }
-            line.clear();
-        }
-        child.kill().unwrap();
-        assert!(!child.wait().unwrap().success());
+    for boundary in [
+        Boundary::IntentPublished,
+        Boundary::BeforeCapture,
+        Boundary::Captured,
+        Boundary::CaptureParentSynced,
+        Boundary::CaptureDirectorySynced,
+        Boundary::BeforeUnlink,
+    ] {
+        let fixture = interrupt_group(boundary);
+        verify_group_replay(&fixture, 0);
+    }
+}
+
+#[test]
+fn killed_group_recovery_never_finishes_pending_deletion() {
+    let fixture = interrupt_group(Boundary::Unlinked);
+    verify_group_replay(&fixture, 1);
+    for boundary in [
+        Boundary::RemovalDirectorySynced,
+        Boundary::BeforeParentSync,
+        Boundary::ParentSynced,
+        Boundary::IntentRemoved,
+        Boundary::IntentRemovalSynced,
+    ] {
+        let fixture = interrupt_group(boundary);
+        verify_group_replay(&fixture, 3);
+    }
+}
+
+#[test]
+fn group_publishes_one_receipt_and_cancellation_restores_each_slot() {
+    for cancel in [false, true] {
+        let fixture = prepare_group();
         let root = fixture.root();
-        let result = Session::check_recovery(root.as_fd());
-        assert!(result.unwrap_err().to_string().contains("interrupted deletion recovered"), "{boundary:?}");
-        for name in ["source-a", "source-b", "source-c"] {
-            assert_eq!(fs::read(fixture.0.join(name)).unwrap(), name.as_bytes(), "{boundary:?}");
+        let session = Session::start(root.as_fd()).unwrap();
+        let source_names = ["source-a", "source-b", "source-c"];
+        let requests = source_names.into_iter()
+            .map(|name| Retirement::new(Vec::new(), name.into(), expected(&fixture.0.join(name))).unwrap())
+            .collect();
+        let mut reached_unlink = false;
+        let outcomes = session.remove_batch(root.as_fd(), requests, |boundary| {
+            if boundary == Boundary::BeforeUnlink {
+                reached_unlink = true;
+                let names: Vec<_> = fs::read_dir(fixture.0.join(session.name())).unwrap()
+                    .map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+                assert_eq!(names.iter().filter(|name| name.ends_with(".group")).count(), 1);
+                assert_eq!(names.iter().filter(|name| name.ends_with(".captured")).count(), 3);
+                assert!(!names.iter().any(|name| name.ends_with(".intent")));
+                if cancel {
+                    return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "fixture cancelled"));
+                }
+            }
+            Ok(())
+        });
+        assert!(reached_unlink);
+        assert_eq!(outcomes.len(), 3);
+        for (name, outcome) in source_names.into_iter().zip(outcomes) {
+            if cancel {
+                let error = outcome.unwrap_err();
+                assert!(!error.removed);
+                assert_eq!(error.error.kind(), std::io::ErrorKind::Interrupted);
+                assert_eq!(fs::read(fixture.0.join(name)).unwrap(), name.as_bytes());
+            } else {
+                assert_eq!(outcome.unwrap(), fdu_posix::quarantine::Removal::Removed);
+                assert_eq!(fs::read(fixture.0.join(name)).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+            }
         }
         assert_eq!(fs::read(fixture.0.join("untouched")).unwrap(), b"kept");
-        assert_eq!(fs::read_dir(&fixture.0).unwrap().count(), 4);
+        session.finish().unwrap();
+        drop(session);
+        assert_eq!(fs::read_dir(&fixture.0).unwrap().count(), if cancel { 4 } else { 1 });
         Session::check_recovery(root.as_fd()).unwrap();
     }
+}
+
+#[test]
+fn group_can_remove_alias_names_without_removing_unselected_entries() {
+    let fixture = Fixture::new();
+    fs::write(fixture.0.join("kept"), b"still here").unwrap();
+    fs::hard_link(fixture.0.join("kept"), fixture.0.join("hardlink-a")).unwrap();
+    fs::hard_link(fixture.0.join("kept"), fixture.0.join("hardlink-b")).unwrap();
+    std::os::unix::fs::symlink("kept", fixture.0.join("symlink")).unwrap();
+    let root = fixture.root();
+    let session = Session::start(root.as_fd()).unwrap();
+    let names = ["hardlink-a", "hardlink-b", "symlink"];
+    let requests = names.into_iter()
+        .map(|name| Retirement::new(Vec::new(), name.into(), expected(&fixture.0.join(name))).unwrap())
+        .collect();
+    for outcome in session.remove_batch(root.as_fd(), requests, |_| Ok(())) {
+        assert_eq!(outcome.unwrap(), fdu_posix::quarantine::Removal::Removed);
+    }
+    session.finish().unwrap();
+    assert_eq!(fs::read(fixture.0.join("kept")).unwrap(), b"still here");
+    for name in names {
+        assert_eq!(fs::symlink_metadata(fixture.0.join(name)).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    }
+    assert_eq!(fs::read_dir(&fixture.0).unwrap().count(), 1);
 }
 
 #[cfg(target_os = "linux")]
