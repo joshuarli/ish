@@ -684,7 +684,8 @@ mod posix {
                     while outcomes.len() < OUTCOME_BATCH_SIZE {
                         let Some(outcome) = remaining.next() else { break };
                         let node = outcome.node;
-                        if !self.recorded[node.index()].swap(true, Ordering::Relaxed) {
+                        let planned = self.disposition.is_none_or(|all| all[node.index()] == Disposition::Remove);
+                        if planned && !self.recorded[node.index()].swap(true, Ordering::Relaxed) {
                             current = Some(node);
                             count += 1;
                             outcomes.push(outcome);
@@ -749,7 +750,7 @@ mod posix {
     ) {
         let context = match open_context(deletion, root_context, parent) {
             Ok(context) => context,
-            Err(message) => {
+            Err((_, message)) => {
                 for node in selected {
                     deletion.record(node, OutcomeKind::Failed, Some(message.clone()));
                     deletion.record_below(node, OutcomeKind::Failed, &message);
@@ -800,7 +801,7 @@ mod posix {
         deletion: &Deletion<'_>,
         root_context: &Arc<DirContext>,
         node: NodeId,
-    ) -> Result<Arc<DirContext>, String> {
+    ) -> Result<Arc<DirContext>, (OutcomeKind, String)> {
         let tree = deletion.tree;
         let mut path = Vec::new();
         let mut current = Some(node);
@@ -811,13 +812,13 @@ mod posix {
             path.push(next);
             current = tree.record(next).and_then(NodeRecord::parent);
             if current.is_none() {
-                return Err("parent missing from index".to_owned());
+                return Err((OutcomeKind::Failed, "parent missing from index".to_owned()));
             }
         }
-        let mut fd = root_context.fd.try_clone().map_err(|error| error.to_string())?;
+        let mut fd = root_context.fd.try_clone().map_err(|error| (OutcomeKind::Failed, error.to_string()))?;
         let mut current = root_context.node;
         for next in path.into_iter().rev() {
-            fd = open_checked(deletion, fd.as_fd(), next).map_err(|(_, message)| message)?;
+            fd = open_checked(deletion, fd.as_fd(), next)?;
             current = next;
         }
         Ok(Arc::new(DirContext { fd, node: current }))

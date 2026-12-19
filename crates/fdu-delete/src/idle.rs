@@ -20,9 +20,9 @@ impl Walk<'_> {
     pub fn delete(&self, root: &Arc<DirContext>, parent: NodeId, selected: Vec<NodeId>) {
         match open_context(self.0, root, parent) {
             Ok(context) => self.siblings(context.fd.as_fd(), &self.unlink_order(selected.into_iter()), 0),
-            Err(message) => {
+            Err((kind, message)) => {
                 for node in selected {
-                    self.fail_subtree(node, OutcomeKind::Failed, &message);
+                    self.fail_subtree(node, kind, &message);
                 }
             }
         }

@@ -176,7 +176,7 @@ fn idle_tree_reports_each_entry_once_across_split_siblings_and_batches() {
     let mut tree = new_tree(root);
     let top = tree.root();
     let selected = add_directory(&mut tree, top, &selected_path, 3);
-    add_directory(&mut tree, selected, &selected_path.join("batched"), 300);
+    add_directory(&mut tree, selected, &selected_path.join("batched"), 600);
     add_directory(&mut tree, selected, &selected_path.join("small"), 1);
     let gained = add_directory(&mut tree, selected, &selected_path.join("gained"), 1);
     let total = tree.len() - 1;
@@ -242,6 +242,33 @@ fn idle_tree_cancellation_during_split_siblings_matches_the_disk() {
         }
     }
     assert!(selected_path.exists());
+}
+
+#[test]
+fn vanished_directories_report_only_planned_entries() {
+    for idle in [false, true] {
+        let scratch = Scratch::new(if idle { "vanished-idle" } else { "vanished-guarded" });
+        let root = &scratch.0;
+        let mut tree = new_tree(root);
+        let top = tree.root();
+        let shared = add_directory(&mut tree, top, &root.join("shared"), 1);
+        append_with(&mut tree, shared, b"mount", EntryType::Directory, identity(root), NodeStatus::Excluded(ExclusionReason::MountBoundary));
+        let file = tree.children(shared).next().unwrap();
+        let parent = add_directory(&mut tree, top, &root.join("parent"), 1);
+        let nested = tree.children(parent).next().unwrap();
+        let plan = create_browser_plan(Arc::new(tree), &[shared, nested]).unwrap();
+        let plan = if idle { plan.for_idle_tree() } else { plan };
+        assert_eq!(plan.operation_count(), 2);
+        fs::remove_dir_all(root.join("shared")).unwrap();
+        fs::remove_dir_all(root.join("parent")).unwrap();
+
+        let outcomes = execute_plan(root, plan, false).unwrap();
+
+        let kinds: std::collections::HashMap<_, _> = outcomes.iter().map(|outcome| (outcome.node.index(), outcome.kind)).collect();
+        assert_eq!((outcomes.len(), kinds.len()), (2, 2));
+        assert_eq!(kinds[&file.index()], OutcomeKind::AlreadyAbsent);
+        assert_eq!(kinds[&nested.index()], if idle { OutcomeKind::AlreadyAbsent } else { OutcomeKind::Failed });
+    }
 }
 
 #[test]
