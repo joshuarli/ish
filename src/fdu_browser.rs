@@ -1749,6 +1749,8 @@ fn size_for(record: &fdu_core::NodeRecord, mode: SizeMode) -> u64 {
     }
 }
 
+/// Run the terminal browser using the selected deletion policy.
+/// Fast deletion requires an idle tree because checks and unlinks are separate.
 pub fn run(
     path: std::path::PathBuf,
     access: Access,

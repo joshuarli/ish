@@ -249,16 +249,19 @@ fn render(frame: &mut Screen, view: &View<'_>, scroll: &mut Scroll, now: SystemT
     render_modal(frame, view);
 }
 
+/// Deletion policy selected for the browser session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Access {
     ReadOnly,
+    /// Allow checked direct removal if the filesystem cannot journal.
     PreferJournal,
+    /// Require journaled capture before unlink.
     Guarded,
+    /// Check each name before unlink, accepting a concurrent replacement race.
     FastDelete,
 }
 
 fn render_title(frame: &mut Screen, area: Rect, view: &View<'_>) {
-    // Only state that differs from the defaults is shown.
     let mut text = " fdu".to_owned();
     match view.access {
         Access::ReadOnly => text.push_str(" · read only"),
@@ -878,9 +881,8 @@ fn format_size(size: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::Access;
     use super::{
-        clip_end, clip_start, escape_name, format_age, render, LsColors, Modal, Operation, Pane,
+        clip_end, clip_start, escape_name, format_age, render, Access, LsColors, Modal, Operation, Pane,
         Phase, Scroll, SizeMode, SortMode, Split, View, window_start,
     };
     use fdu_core::{EntryType, FileIdentity, ModifiedTime, NodeId, NodeStatus, Tree};

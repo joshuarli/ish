@@ -52,12 +52,14 @@ pub struct DeletionPlan {
 impl DeletionPlan {
     /// Opt into checked, unjournaled unlink on a tree without concurrent writers.
     /// A replacement between the final observation and unlink can be deleted.
+    #[must_use]
     pub fn for_idle_tree(mut self) -> Self {
         self.protection = Protection::IdleTree;
         self
     }
 
     /// Refuse deletion when journaled capture is unsupported.
+    #[must_use]
     pub fn require_journal(mut self) -> Self {
         self.protection = Protection::RequireJournal;
         self

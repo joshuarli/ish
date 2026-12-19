@@ -62,7 +62,7 @@ fn fdu_sample(clock: &Path, binary: &Path, fixture: &Path, expected: usize) -> S
             row.get(..usize::from(cursor.column)).is_some_and(|prefix| prefix.ends_with("$ "))
         })
     };
-    terminal.wait_for_screen(deadline, "initial prompt", &prompt).unwrap();
+    terminal.wait_for_screen(deadline, "initial prompt", prompt).unwrap();
     let started = Instant::now();
     terminal.send_bytes(deadline, b"fdu --interactive browser\r").unwrap();
     let ready = format!("{expected} entries ");
@@ -82,7 +82,7 @@ fn fdu_sample(clock: &Path, binary: &Path, fixture: &Path, expected: usize) -> S
     terminal.wait_for_screen(deadline, "completed exact selection", |s| s.contains(&deleted)).unwrap();
     let finished = Instant::now();
     terminal.send_bytes(deadline, b"q").unwrap();
-    terminal.wait_for_screen(deadline, "prompt after deletion", &prompt).unwrap();
+    terminal.wait_for_screen(deadline, "prompt after deletion", prompt).unwrap();
     terminal.send_bytes(deadline, b"exit\r").unwrap();
     assert_eq!(terminal.wait_for_exit(deadline).unwrap(), ExitStatus::Code(0));
     let output = String::from_utf8_lossy(terminal.raw_output());

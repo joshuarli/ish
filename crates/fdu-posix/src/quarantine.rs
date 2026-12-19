@@ -29,6 +29,8 @@ pub struct Session {
 }
 
 /// Exclusive cooperative lock held while a checked deletion is in progress.
+#[derive(Debug)]
+#[must_use = "dropping the guard releases the root lock"]
 pub struct RootLock {
     directory: fs::Dir,
     owner: rustix::process::Pid,
@@ -233,6 +235,9 @@ fn take_identity(bytes: &mut &[u8]) -> io::Result<FileIdentity> {
     Ok(FileIdentity { device, inode })
 }
 /// Require a single non-special component for descriptor-relative retirement.
+///
+/// # Errors
+/// Rejects empty names, dot components, NUL bytes and path separators.
 pub fn validate_name(name: &[u8]) -> io::Result<()> {
     if name.is_empty() || name == b"." || name == b".." || name.contains(&0) || name.contains(&b'/') { return Err(invalid("invalid recovery path component")); }
     Ok(())
@@ -596,6 +601,10 @@ fn open_created_directory(root: BorrowedFd<'_>, name: &OsStr) -> io::Result<Owne
 
 impl Session {
     /// Lock the root and require a fresh scan if interrupted work was recovered.
+    ///
+    /// # Errors
+    /// Fails on a conflicting lock, a restrictive macOS umask, filesystem
+    /// errors, ambiguous journals or a recovery that invalidated the scan.
     pub fn lock_clean_root(root: BorrowedFd<'_>) -> io::Result<RootLock> {
         #[cfg(target_os = "macos")]
         check_creation_mask()?;
