@@ -1,0 +1,487 @@
+diff --git a/crates/fdu-delete/src/lib.rs b/crates/fdu-delete/src/lib.rs
+index 85f2b10..f3450e2 100644
+--- a/crates/fdu-delete/src/lib.rs
++++ b/crates/fdu-delete/src/lib.rs
+@@ -457,6 +457,7 @@ mod posix {
+     use fdu_posix::identity::{DIRECTORY_FLAGS, MountIdentity, directory_state, identity, entry_type, retry_errno};
+     use super::*;
+     use rustc_hash::FxHashMap;
++    use rayon::prelude::*;
+     use rustix::fs::{self, AtFlags, Mode, Stat};
+     use rustix::io::Errno;
+     use std::os::fd::{AsFd, BorrowedFd};
+@@ -466,7 +467,7 @@ mod posix {
+     use std::time::Instant;
+ 
+     const DELETE_THREADS: usize = 16;
+-    const DELETE_BATCH_SIZE: usize = 256;
++    const DELETE_BATCH_SIZE: usize = quarantine::MAX_BATCH_ENTRIES;
+ 
+     
+     
+@@ -480,6 +481,7 @@ mod posix {
+         parent: NodeId,
+         children: Vec<NodeId>,
+         next_child: usize,
++        finished_directories: Vec<NodeId>,
+         ancestry: Arc<[quarantine::Ancestor]>,
+     }
+ 
+@@ -708,7 +710,7 @@ mod posix {
+                 .is_some_and(|record| record.entry_type == EntryType::Directory);
+             if is_directory {
+                 if !batch.is_empty() {
+-                    delete_files_batch(deletion, context.fd.as_fd(), &ancestry, &mut batch);
++                    delete_entries_batch(deletion, context.fd.as_fd(), &ancestry, &mut batch);
+                     if deletion.stopped() {
+                         return;
+                     }
+@@ -718,7 +720,7 @@ mod posix {
+             } else {
+                 batch.push(node);
+                 if batch.len() >= DELETE_BATCH_SIZE {
+-                    delete_files_batch(deletion, context.fd.as_fd(), &ancestry, &mut batch);
++                    delete_entries_batch(deletion, context.fd.as_fd(), &ancestry, &mut batch);
+                     if deletion.stopped() {
+                         return;
+                     }
+@@ -726,7 +728,7 @@ mod posix {
+             }
+         }
+         if !batch.is_empty() {
+-            delete_files_batch(deletion, context.fd.as_fd(), &ancestry, &mut batch);
++            delete_entries_batch(deletion, context.fd.as_fd(), &ancestry, &mut batch);
+         }
+     }
+ 
+@@ -791,8 +793,18 @@ mod posix {
+         parent: Arc<DirContext>,
+         node: NodeId,
+     ) {
++        delete_directory_walk(deletion, parent, node, false, true);
++    }
++
++    fn delete_directory_walk(
++        deletion: &Deletion<'_>,
++        parent: Arc<DirContext>,
++        node: NodeId,
++        defer_root: bool,
++        allow_parallel: bool,
++    ) -> bool {
+         if deletion.stopped() {
+-            return;
++            return false;
+         }
+         let mut current = match open_checked(deletion, parent.fd.as_fd(), node) {
+             Ok(fd) => fd,
+@@ -800,15 +812,27 @@ mod posix {
+                 deletion.record(node, kind, Some(message.clone()));
+                 let below = if kind == OutcomeKind::AlreadyAbsent { OutcomeKind::AlreadyAbsent } else { OutcomeKind::Failed };
+                 deletion.record_below(node, below, &message);
+-                return;
++                return false;
+             }
+         };
+-        let mut stack = vec![directory_walk_frame(deletion.tree, deletion.disposition, node, parent.node, directory_ancestry(deletion.tree, node))];
++        let frame = directory_walk_frame(
++            deletion.tree, deletion.disposition, node, parent.node, directory_ancestry(deletion.tree, node),
++        );
++        if allow_parallel && deletion.quarantine.is_some() {
++            let files = frame.children.partition_point(|child| {
++                deletion.tree.record(*child).expect("indexed child").entry_type != EntryType::Directory
++            });
++            if frame.children.len() - files >= 8 {
++                delete_parallel_siblings(deletion, current, &parent, frame, files);
++                return false;
++            }
++        }
++        let mut stack = vec![frame];
+         let mut batch: Vec<NodeId> = Vec::new();
+ 
+         loop {
+             if deletion.stopped() {
+-                return;
++                return false;
+             }
+ 
+             let child = {
+@@ -821,9 +845,9 @@ mod posix {
+                 if deletion.tree.record(child).expect("indexed child").entry_type == EntryType::Directory {
+                     if !batch.is_empty() {
+                         let ancestry = Arc::clone(&stack.last().expect("directory frame exists").ancestry);
+-                        delete_files_batch(deletion, current.as_fd(), &ancestry, &mut batch);
++                        delete_entries_batch(deletion, current.as_fd(), &ancestry, &mut batch);
+                         if deletion.stopped() {
+-                            return;
++                            return false;
+                         }
+                     }
+                     match open_checked(deletion, current.as_fd(), child) {
+@@ -844,9 +868,9 @@ mod posix {
+                     batch.push(child);
+                     if batch.len() >= DELETE_BATCH_SIZE {
+                         let ancestry = Arc::clone(&stack.last().expect("directory frame exists").ancestry);
+-                        delete_files_batch(deletion, current.as_fd(), &ancestry, &mut batch);
++                        delete_entries_batch(deletion, current.as_fd(), &ancestry, &mut batch);
+                         if deletion.stopped() {
+-                            return;
++                            return false;
+                         }
+                     }
+                 }
+@@ -855,46 +879,97 @@ mod posix {
+ 
+             if !batch.is_empty() {
+                 let ancestry = Arc::clone(&stack.last().expect("directory frame exists").ancestry);
+-                delete_files_batch(deletion, current.as_fd(), &ancestry, &mut batch);
++                delete_entries_batch(deletion, current.as_fd(), &ancestry, &mut batch);
+                 if deletion.stopped() {
+-                    return;
++                    return false;
+                 }
+             }
+ 
+-            let frame = stack.last().expect("directory frame exists");
++            let frame = stack.last_mut().expect("directory frame exists");
++            if !frame.finished_directories.is_empty() {
++                delete_entries_batch(
++                    deletion, current.as_fd(), &frame.ancestry, &mut frame.finished_directories,
++                );
++                if deletion.stopped() {
++                    return false;
++                }
++            }
+             let finished = frame.node;
+             let removable = match deletion.disposition {
+                 Some(disp) => disp[finished.index()] == Disposition::Remove,
+                 None => true,
+             };
++            let expected_parent = frame.parent;
+             if stack.len() == 1 {
+-                if removable {
++                if removable && !defer_root {
+                     remove_directory(deletion, parent.fd.as_fd(), finished);
+                 }
+-                return;
++                return removable;
+             }
+ 
+-            let expected_parent = frame.parent;
+             match open_parent_checked(deletion, current.as_fd(), expected_parent) {
+                 Ok(parent_fd) => {
+-                    if removable {
++                    if removable && deletion.quarantine.is_none() {
+                         remove_directory(deletion, parent_fd.as_fd(), finished);
+                     }
+                     stack.pop();
+                     current = parent_fd;
++                    if removable && deletion.quarantine.is_some() {
++                        let parent = stack.last_mut().expect("parent directory frame exists");
++                        parent.finished_directories.push(finished);
++                        if parent.finished_directories.len() == DELETE_BATCH_SIZE {
++                            delete_entries_batch(
++                                deletion, current.as_fd(), &parent.ancestry, &mut parent.finished_directories,
++                            );
++                        }
++                    }
+                 }
+                 Err((kind, message)) => {
+                     let selected = stack[0].node;
+                     deletion.record(finished, kind, Some(message.clone()));
+                     deletion.record(selected, OutcomeKind::Failed, Some(message.clone()));
+                     deletion.record_below(selected, OutcomeKind::Failed, &message);
+-                    return;
++                    return false;
+                 }
+             }
+         }
+     }
+ 
+-    fn delete_files_batch(
++    fn delete_parallel_siblings(
++        deletion: &Deletion<'_>,
++        directory: OwnedFd,
++        parent: &DirContext,
++        frame: DirectoryWalkFrame,
++        files: usize,
++    ) {
++        let context = Arc::new(DirContext { fd: directory, node: frame.node });
++        let mut pending = Vec::new();
++        for chunk in frame.children[..files].chunks(DELETE_BATCH_SIZE) {
++            if deletion.stopped() {
++                return;
++            }
++            pending.extend_from_slice(chunk);
++            delete_entries_batch(deletion, context.fd.as_fd(), &frame.ancestry, &mut pending);
++        }
++        // One fan-out at the selected root. Each worker traverses its own
++        // child stack without spawning descendants or holding a descriptor
++        // per directory level. The pool bounds simultaneously open children.
++        let completed: Vec<_> = frame.children[files..].par_iter().filter_map(|&child| {
++            delete_directory_walk(deletion, Arc::clone(&context), child, true, false).then_some(child)
++        }).collect();
++        for chunk in completed.chunks(DELETE_BATCH_SIZE) {
++            if deletion.stopped() {
++                return;
++            }
++            pending.extend_from_slice(chunk);
++            delete_entries_batch(deletion, context.fd.as_fd(), &frame.ancestry, &mut pending);
++        }
++        if !deletion.stopped() && deletion.disposition.is_none_or(|disp| disp[frame.node.index()] == Disposition::Remove) {
++            remove_directory(deletion, parent.fd.as_fd(), frame.node);
++        }
++    }
++
++    fn delete_entries_batch(
+         deletion: &Deletion<'_>,
+         parent_fd: BorrowedFd<'_>,
+         ancestry: &Arc<[quarantine::Ancestor]>,
+@@ -928,7 +1003,10 @@ mod posix {
+             return;
+         }
+         let results = deletion.quarantine.expect("journaled session").remove_batch(parent_fd, requests, |boundary| {
+-            if matches!(boundary, quarantine::Boundary::BeforeCapture | quarantine::Boundary::BeforeUnlink) && deletion.stopped() {
++            if matches!(boundary,
++                quarantine::Boundary::BeforeCapture | quarantine::Boundary::Captured
++                | quarantine::Boundary::BeforeUnlink | quarantine::Boundary::Unlinked
++            ) && deletion.stopped() {
+                 return Err(io::Error::new(io::ErrorKind::Interrupted, "deletion cancelled"));
+             }
+             Ok(())
+@@ -936,7 +1014,7 @@ mod posix {
+         let mut results = results.into_iter();
+         for node in nodes {
+             let result = results.next().unwrap_or_else(|| Err(quarantine::RemovalError { removed: false, error: io::Error::other("batch deletion result missing") }));
+-            if matches!(&result, Err(error) if error.error.kind() == io::ErrorKind::Interrupted) {
++            if matches!(&result, Err(error) if !error.removed && error.error.kind() == io::ErrorKind::Interrupted) {
+                 deletion.record(node, OutcomeKind::Cancelled, None);
+             } else {
+                 let (kind, message) = removal_outcome(result);
+@@ -980,7 +1058,9 @@ mod posix {
+             let record = tree.record(*child).expect("indexed child");
+             (record.entry_type == EntryType::Directory, record.identity.inode)
+         });
+-        DirectoryWalkFrame { node, parent, children, next_child: 0, ancestry }
++        DirectoryWalkFrame {
++            node, parent, children, next_child: 0, finished_directories: Vec::new(), ancestry,
++        }
+     }
+ 
+     fn open_parent_checked(
+diff --git a/crates/fdu-posix/src/quarantine.rs b/crates/fdu-posix/src/quarantine.rs
+index 3c0a57b..7a02937 100644
+--- a/crates/fdu-posix/src/quarantine.rs
++++ b/crates/fdu-posix/src/quarantine.rs
+@@ -18,6 +18,8 @@ const MAX_RECORD: usize = 1024 * 1024;
+ 
+ mod group;
+ 
++pub use group::MAX_BATCH_ENTRIES;
++
+ pub struct Session {
+     owner: rustix::process::Pid,
+     root: RootLock,
+diff --git a/crates/fdu-posix/src/quarantine/group.rs b/crates/fdu-posix/src/quarantine/group.rs
+index 67cf2a4..b9e26d9 100644
+--- a/crates/fdu-posix/src/quarantine/group.rs
++++ b/crates/fdu-posix/src/quarantine/group.rs
+@@ -5,7 +5,7 @@ use super::*;
+ use std::collections::HashSet;
+ 
+ const MAGIC: &[u8] = b"fdu capture group\0\x01";
+-const MAX_ENTRIES: usize = 256;
++pub const MAX_BATCH_ENTRIES: usize = 4096;
+ const JOURNAL_SUFFIX: &str = ".group";
+ const CAPTURE_SUFFIX: &str = ".captured";
+ 
+@@ -34,7 +34,7 @@ impl Group {
+             put_identity(&mut bytes, parent.identity);
+         }
+         let count = self.members.len();
+-        if count == 0 || count > MAX_ENTRIES {
++        if count == 0 || count > MAX_BATCH_ENTRIES {
+             return Err(invalid("invalid recovery group member count"));
+         }
+         bytes.extend_from_slice(&(count as u32).to_le_bytes());
+@@ -66,7 +66,7 @@ impl Group {
+             });
+         }
+         let count = u32::from_le_bytes(take(&mut bytes, 4)?.try_into().unwrap()) as usize;
+-        if count == 0 || count > MAX_ENTRIES || count > bytes.len() / 22 {
++        if count == 0 || count > MAX_BATCH_ENTRIES || count > bytes.len() / 22 {
+             return Err(invalid("invalid recovery group member count"));
+         }
+         let mut members = Vec::with_capacity(count);
+@@ -194,7 +194,7 @@ struct Entry {
+ }
+ 
+ impl Session {
+-    /// Retires up to 256 indexed fdu entries under the same checked parent.
++    /// Retires a bounded batch of indexed fdu entries under the same checked parent.
+     /// A durable group receipt precedes every capture; restoration never
+     /// overwrites a source name and recovery never retries an unlink.
+     pub fn remove_batch(
+@@ -208,8 +208,48 @@ impl Session {
+         }
+         let mut outcomes = Vec::new();
+         outcomes.resize_with(requests.len(), || None);
+-        if let Err(error) = self.remove_group(parent, requests, &mut outcomes, &mut authorize) {
+-            fill_unsolved(&mut outcomes, &error);
++        if requests.len() > MAX_BATCH_ENTRIES
++            || requests.iter().any(|request| request.parents != requests[0].parents)
++            || !unique_names(requests.iter().map(|request| request.name.as_os_str()))
++        {
++            fill_unsolved(&mut outcomes, &invalid("batch requires bounded unique entries with one directory ancestry"));
++            return batch_unfinished_outcomes(outcomes);
++        }
++        // Bound on-disk receipt size even for an unusually deep or long-named
++        // directory, without refusing an otherwise valid batch of members.
++        let header = requests[0].parents.iter().fold(MAGIC.len() + 16 + 8, |size, ancestor| {
++            size.saturating_add(20 + ancestor.name.as_bytes().len())
++        });
++        let mut pending = requests.into_iter().peekable();
++        let mut offset = 0;
++        while let Some(first) = pending.peek() {
++            let member_size = |request: &Retirement| 21 + request.name.as_bytes().len();
++            let available = MAX_RECORD.saturating_sub(header);
++            if member_size(first) > available {
++                outcomes[offset] = Some(Err(batch_failure(&invalid("recovery group member exceeds record size bound"))));
++                pending.next();
++                offset += 1;
++                continue;
++            }
++            let mut chunk = Vec::new();
++            let mut remaining = available;
++            while let Some(request) = pending.peek() {
++                let size = member_size(request);
++                if size > remaining {
++                    break;
++                }
++                remaining -= size;
++                chunk.push(pending.next().expect("peeked request"));
++            }
++            let end = offset + chunk.len();
++            if let Err(error) = self.remove_group(parent, chunk, &mut outcomes[offset..end], &mut authorize) {
++                fill_unsolved(&mut outcomes[offset..end], &error);
++                if error.kind() == io::ErrorKind::Interrupted || self.recovery_required() {
++                    fill_unsolved(&mut outcomes[end..], &error);
++                    break;
++                }
++            }
++            offset = end;
+         }
+         batch_unfinished_outcomes(outcomes)
+     }
+@@ -223,12 +263,6 @@ impl Session {
+     ) -> io::Result<()> {
+         self.require_owner()?;
+         let parents = Arc::clone(&requests[0].parents);
+-        if requests.len() > MAX_ENTRIES
+-            || requests.iter().any(|request| request.parents != parents)
+-            || !unique_names(requests.iter().map(|request| request.name.as_os_str()))
+-        {
+-            return Err(invalid("group requires bounded unique entries with one directory ancestry"));
+-        }
+         let (root, mount) = directory_state(self.root.as_fd())?;
+         if mount != self.mount {
+             return Err(invalid("recovery root mount changed"));
+@@ -368,6 +402,8 @@ impl Session {
+         if finalize.is_err() {
+             self.recovery_required.store(true, Ordering::Relaxed);
+         }
++        let completed_before_cancellation =
++            finalize.is_ok() && work.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::Interrupted);
+         let error = match (work, finalize) {
+             (Ok(()), Ok(())) => None,
+             (Err(error), Ok(())) => Some(error),
+@@ -378,7 +414,7 @@ impl Session {
+         };
+         for entry in entries {
+             if entry.state == State::Removed {
+-                outcomes[entry.index] = Some(if let Some(error) = &error {
++                outcomes[entry.index] = Some(if let Some(error) = &error && !completed_before_cancellation {
+                     Err(RemovalError {
+                         removed: true,
+                         error: io::Error::new(error.kind(), format!("entry removed: {error}")),
+diff --git a/crates/fdu-posix/tests/recovery.rs b/crates/fdu-posix/tests/recovery.rs
+index 49b0d1a..0271719 100644
+--- a/crates/fdu-posix/tests/recovery.rs
++++ b/crates/fdu-posix/tests/recovery.rs
+@@ -209,6 +209,37 @@ fn group_publishes_one_receipt_and_cancellation_restores_each_slot() {
+     }
+ }
+ 
++#[test]
++fn grouped_cancellation_keeps_completed_outcomes_and_restores_only_pending() {
++    let fixture = prepare_group();
++    let root = fixture.root();
++    let session = Session::start(root.as_fd()).unwrap();
++    let names = ["source-a", "source-b", "source-c"];
++    let requests = names.into_iter()
++        .map(|name| Retirement::new(Vec::new(), name.into(), expected(&fixture.0.join(name))).unwrap())
++        .collect();
++    let results = session.remove_batch(root.as_fd(), requests, |point| {
++        if point == Boundary::Unlinked {
++            Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancel after first removal"))
++        } else {
++            Ok(())
++        }
++    });
++    let mut results = results.into_iter();
++    assert_eq!(results.next().unwrap().unwrap(), fdu_posix::quarantine::Removal::Removed);
++    for result in results {
++        let error = result.unwrap_err();
++        assert_eq!(error.error.kind(), std::io::ErrorKind::Interrupted);
++        assert!(!error.removed);
++    }
++    session.finish().unwrap();
++    assert!(!fixture.0.join("source-a").exists());
++    for name in ["source-b", "source-c"] {
++        assert_eq!(fs::read(fixture.0.join(name)).unwrap(), name.as_bytes());
++    }
++    assert_eq!(fs::read(fixture.0.join("untouched")).unwrap(), b"kept");
++}
++
+ #[test]
+ fn group_can_remove_alias_names_without_removing_unselected_entries() {
+     let fixture = Fixture::new();
+diff --git a/tests/fdu_pty.rs b/tests/fdu_pty.rs
+index 039b129..11a0b71 100644
+--- a/tests/fdu_pty.rs
++++ b/tests/fdu_pty.rs
+@@ -70,6 +70,35 @@ fn directory_with_excluded_contents_is_deleted_around_the_excluded_entry() -> io
+     Ok(())
+ }
+ 
++#[test]
++fn wide_parallel_delete_keeps_the_excluded_sentinel() -> io::Result<()> {
++    let temp = TempDir::new()?;
++    let root = temp.0.join("root");
++    let selected = root.join("selected");
++    fs::create_dir_all(&selected)?;
++    fs::write(selected.join("keep.txt"), b"outside the plan")?;
++    for index in 0..12 {
++        let branch = selected.join(format!("branch-{index:02}"));
++        fs::create_dir(&branch)?;
++        fs::write(branch.join("payload"), b"remove this")?;
++    }
++
++    let mut session = Session::start("wide-exclude-delete", &root, &["--exclude", "selected/keep.txt"], 100, 24);
++    session.ready_by_name();
++    session.text("d");
++    session.wait_for("Marked 1 item");
++    session.key(Key::Tab);
++    session.key(Key::Ctrl('r'));
++    session.wait_for("Permanently delete");
++    session.key(Key::Enter);
++    session.wait_for("Deleted 24");
++    session.quit();
++
++    assert_eq!(fs::read(selected.join("keep.txt"))?, b"outside the plan");
++    assert_eq!(fs::read_dir(selected)?.count(), 1);
++    Ok(())
++}
++
+ #[test]
+ fn delete_confirmation_shows_root_and_entry_counts_and_leaves_unconfirmed_marks() -> io::Result<()> {
+     let (_temp, root) = TempDir::standard_tree()?;

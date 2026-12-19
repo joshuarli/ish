@@ -1,0 +1,49 @@
+{"trial": 0, "mode": "0", "process_ms": 97.84896999997272, "cpu_ms": 83.43, "failed": false, "worker_ms": 86.475, "index_ms": 8.308, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 0, "mode": "1", "process_ms": 95.98234999998567, "cpu_ms": 75.70500000000001, "failed": false, "worker_ms": 85.359, "index_ms": 8.005, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 0, "mode": "1s", "process_ms": 93.53820100000121, "cpu_ms": 75.66999999999999, "failed": false, "worker_ms": 83.27, "index_ms": 8.073, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 0, "mode": "2s", "process_ms": 99.26734500004386, "cpu_ms": 132.24099999999999, "failed": false, "worker_ms": 92.201, "index_ms": 5.252, "groups": 2.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 0, "mode": "4s", "process_ms": 111.31606699996155, "cpu_ms": 205.702, "failed": false, "worker_ms": 103.811, "index_ms": 5.602, "groups": 4.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 0, "mode": "8s", "process_ms": 112.39319699996031, "cpu_ms": 325.384, "failed": false, "worker_ms": 104.484, "index_ms": 6.163, "groups": 8.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 0, "mode": "rm", "process_ms": 29.11020199996983, "cpu_ms": 29.005999999999997, "failed": false}
+{"trial": 1, "mode": "1", "process_ms": 102.40635299999212, "cpu_ms": 78.78, "failed": false, "worker_ms": 94.417, "index_ms": 6.106, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 1, "mode": "1s", "process_ms": 86.60827300002438, "cpu_ms": 69.943, "failed": false, "worker_ms": 78.028, "index_ms": 6.638, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 1, "mode": "2s", "process_ms": 126.35839000006399, "cpu_ms": 163.631, "failed": false, "worker_ms": 118.32, "index_ms": 5.552, "groups": 2.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 1, "mode": "4s", "process_ms": 114.76920000006885, "cpu_ms": 245.308, "failed": false, "worker_ms": 107.095, "index_ms": 5.664, "groups": 4.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 1, "mode": "8s", "process_ms": 175.87203400000817, "cpu_ms": 436.51800000000003, "failed": false, "worker_ms": 167.582, "index_ms": 5.845, "groups": 8.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 1, "mode": "rm", "process_ms": 28.34883200000604, "cpu_ms": 28.145, "failed": false}
+{"trial": 1, "mode": "0", "process_ms": 85.8061930000531, "cpu_ms": 69.591, "failed": false, "worker_ms": 78.512, "index_ms": 5.55, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 2, "mode": "1s", "process_ms": 91.9482719999678, "cpu_ms": 73.909, "failed": false, "worker_ms": 84.893, "index_ms": 5.528, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 2, "mode": "2s", "process_ms": 94.20956300004946, "cpu_ms": 126.719, "failed": false, "worker_ms": 84.588, "index_ms": 7.859, "groups": 2.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 2, "mode": "4s", "process_ms": 96.2522940000099, "cpu_ms": 177.067, "failed": false, "worker_ms": 88.371, "index_ms": 5.977, "groups": 4.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 2, "mode": "8s", "process_ms": 128.24656299994786, "cpu_ms": 362.941, "failed": false, "worker_ms": 119.721, "index_ms": 6.313, "groups": 8.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 2, "mode": "rm", "process_ms": 35.438105000025644, "cpu_ms": 35.297999999999995, "failed": false}
+{"trial": 2, "mode": "0", "process_ms": 149.5328989999507, "cpu_ms": 120.651, "failed": false, "worker_ms": 130.944, "index_ms": 16.354, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 2, "mode": "1", "process_ms": 105.69156000008206, "cpu_ms": 83.058, "failed": false, "worker_ms": 96.302, "index_ms": 6.97, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 3, "mode": "2s", "process_ms": 93.89972099995703, "cpu_ms": 124.064, "failed": false, "worker_ms": 84.924, "index_ms": 5.632, "groups": 2.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 3, "mode": "4s", "process_ms": 106.18183899998712, "cpu_ms": 218.80499999999998, "failed": false, "worker_ms": 97.443, "index_ms": 6.423, "groups": 4.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 3, "mode": "8s", "process_ms": 123.73641099998167, "cpu_ms": 341.09999999999997, "failed": false, "worker_ms": 115.018, "index_ms": 5.977, "groups": 8.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 3, "mode": "rm", "process_ms": 34.765338000056545, "cpu_ms": 34.634, "failed": false}
+{"trial": 3, "mode": "0", "process_ms": 82.76808400000846, "cpu_ms": 69.45299999999999, "failed": false, "worker_ms": 74.649, "index_ms": 6.284, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 3, "mode": "1", "process_ms": 163.82044900001347, "cpu_ms": 87.98100000000001, "failed": false, "worker_ms": 138.13, "index_ms": 23.604, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 3, "mode": "1s", "process_ms": 88.10935700000755, "cpu_ms": 73.05799999999999, "failed": false, "worker_ms": 81.238, "index_ms": 5.203, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 4, "mode": "4s", "process_ms": 98.50976500001707, "cpu_ms": 218.35699999999997, "failed": false, "worker_ms": 89.945, "index_ms": 6.366, "groups": 4.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 4, "mode": "8s", "process_ms": 134.38137800005734, "cpu_ms": 417.354, "failed": false, "worker_ms": 122.701, "index_ms": 9.52, "groups": 8.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 4, "mode": "rm", "process_ms": 30.322170999966147, "cpu_ms": 30.18, "failed": false}
+{"trial": 4, "mode": "0", "process_ms": 116.08771900000647, "cpu_ms": 74.94, "failed": false, "worker_ms": 108.224, "index_ms": 5.933, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 4, "mode": "1", "process_ms": 110.87990199996511, "cpu_ms": 79.819, "failed": false, "worker_ms": 102.607, "index_ms": 6.052, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 4, "mode": "1s", "process_ms": 89.04299000005267, "cpu_ms": 69.047, "failed": false, "worker_ms": 79.408, "index_ms": 5.797, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 4, "mode": "2s", "process_ms": 130.80657600005452, "cpu_ms": 126.06200000000001, "failed": false, "worker_ms": 119.409, "index_ms": 8.597, "groups": 2.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 5, "mode": "8s", "process_ms": 175.49065600007907, "cpu_ms": 333.155, "failed": false, "worker_ms": 163.422, "index_ms": 9.479, "groups": 8.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 5, "mode": "rm", "process_ms": 33.581714999968426, "cpu_ms": 33.44499999999999, "failed": false}
+{"trial": 5, "mode": "0", "process_ms": 86.84265199997299, "cpu_ms": 70.05199999999999, "failed": false, "worker_ms": 78.536, "index_ms": 6.328, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 5, "mode": "1", "process_ms": 216.76954500003376, "cpu_ms": 189.355, "failed": false, "worker_ms": 206.49, "index_ms": 6.171, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 5, "mode": "1s", "process_ms": 103.90434800001458, "cpu_ms": 82.536, "failed": false, "worker_ms": 93.296, "index_ms": 7.143, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 5, "mode": "2s", "process_ms": 98.40503700002046, "cpu_ms": 125.469, "failed": false, "worker_ms": 89.964, "index_ms": 6.136, "groups": 2.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 5, "mode": "4s", "process_ms": 115.70527000003494, "cpu_ms": 212.13299999999998, "failed": false, "worker_ms": 107.767, "index_ms": 5.98, "groups": 4.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 6, "mode": "rm", "process_ms": 34.5271059999277, "cpu_ms": 34.367999999999995, "failed": false}
+{"trial": 6, "mode": "0", "process_ms": 105.57693200007634, "cpu_ms": 83.55799999999999, "failed": false, "worker_ms": 93.14, "index_ms": 10.648, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 6, "mode": "1", "process_ms": 153.26078999999027, "cpu_ms": 120.46, "failed": false, "worker_ms": 141.836, "index_ms": 8.672, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 6, "mode": "1s", "process_ms": 105.1033029999644, "cpu_ms": 79.859, "failed": false, "worker_ms": 96.414, "index_ms": 6.656, "groups": 1.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 6, "mode": "2s", "process_ms": 108.25047399998766, "cpu_ms": 135.596, "failed": false, "worker_ms": 97.928, "index_ms": 6.214, "groups": 2.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 6, "mode": "4s", "process_ms": 221.949603999974, "cpu_ms": 285.44199999999995, "failed": false, "worker_ms": 209.41, "index_ms": 7.103, "groups": 4.0, "captures": 4096.0, "unlinks": 4096.0}
+{"trial": 6, "mode": "8s", "process_ms": 191.31673599997612, "cpu_ms": 415.635, "failed": false, "worker_ms": 173.741, "index_ms": 13.023, "groups": 8.0, "captures": 4096.0, "unlinks": 4096.0}

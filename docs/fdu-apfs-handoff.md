@@ -1,0 +1,176 @@
+# Continue fdu deletion qualification on native Apple Silicon
+
+**State: experiment, not approved for production.** This branch combines
+the bookkeeping from #95 and guarded same-parent journal from #96 once.
+It does not change the default branch or ship a release. The hard gate is
+to **at least match native `/bin/rm -rf`** on both flat and wide APFS
+fixtures without weakening confirmed identity, recovery, cancellation or
+exclusion behavior. Linux did not pass this gate. Do not call this done
+based on the improvement over old fdu.
+
+## Select the exact inputs
+
+| Input | Immutable selector |
+| --- | --- |
+| Stock control, fork point at handoff | `0053a2e58af8e45f60fc05fa7d0bcdbc6be875e8` |
+| Bundled journal alone (#96 measured Linux source) | `924b6302276e83594e5a94c730b6e2cf1b1e4d70` |
+| Grouped journal + bookkeeping (#95), code-only integrated selector | `4a309486c8ccd5a2ad49f991ca2fde5b24950d35` |
+| Original Linux stock baseline for historical evidence only | `3de340ba6205bb54d73df0e7f054777c314335a9` |
+
+Check `git status --porcelain` before building. Keep master and the two
+old draft branches untouched. Do not use a released third binary as the
+stock control, and do not compare different Rust profiles. The Linux
+campaign did not benchmark the combined selector as a binary. The bundled
+journal/recovery and bookkeeping were verified separately on Linux;
+verify the integrated arm on the new host. The macOS privileged ownership
+acceptance already recorded in [filesystem testing](filesystem-testing.md)
+qualified transfer/ownership behavior; it did **not** test this branch's
+fdu APFS performance.
+
+## Set up Apple Silicon APFS
+
+1. Use a physical Apple Silicon Mac on its local APFS volume. Put the
+   checkout and its ignored `.work/tmp` fixtures on the APFS volume under
+   test. Avoid a VM, network mount, cloud-synced directory and RAM disk.
+   Run ordinary tests without sudo. Record `sw_vers`, `uname -m`,
+   `xcodebuild -version`, physical Mac/SoC and memory, and APFS/SSD data:
+   volume device, APFS role and encryption, capacity/free space, snapshot
+   count and cache state. Use `diskutil info .` (from the checkout, or use
+   its mount point from `df -P .`) to confirm APFS. Do not publish
+   hostnames, serial numbers, account names, or device UUIDs.
+2. Follow [development](development.md) and the repository CI:
+   Apple Silicon Xcode 27, `rust-toolchain.toml` nightly 2026-11-09
+   with `rust-src` and `clippy`, and the exact Cargo.lock and configured
+   registry. CI pins `laputa-systems/buildlib/setup@v0.15.0` with
+   `.github/tools.lock.json` for `kache` and the native cache reuse path.
+   If reusing that cache use the same verified lock; it is unnecessary
+   for the benchmark. For formal/full checks, managed Python when needed
+   is also pinned in the same lock. Do not install optional tools,
+   substitute Homebrew, update the lock, or use the Linux Docker build as
+   an APFS proxy. Rustup and Xcode must already be the verified local
+   toolchain inputs. Do not run an install or login-shell target.
+3. Check `rustup show active-toolchain`, `rustc -Vv` and
+   `xcrun --find clang`. Use separate target dirs for stock, candidate,
+   and any prototype: concurrent Cargo commands must not share a target.
+   Warm or hydrate packages with `cargo fetch --locked` in each
+   authorized worktree before the measurement. Build both with the
+   same offline locked release profile. Check exact binary provenance
+   via `--version`, `file` and `shasum -a 256`. Record whether caches
+   were warm; do not time the compilation or switch caches mid-run.
+
+From the continuation branch worktree on the native APFS volume:
+
+```sh
+set -eu
+stock_commit=0053a2e58af8e45f60fc05fa7d0bcdbc6be875e8
+mkdir -p .work/tmp .work/fdu-apfs
+export TMPDIR="$PWD/.work/tmp"
+git worktree add --detach .work/fdu-apfs/stock "$stock_commit"
+(cd .work/fdu-apfs/stock && cargo fetch --locked && cargo build --offline --locked --release -p ish)
+cargo fetch --locked
+cargo build --offline --locked --release -p ish
+stock="$PWD/.work/fdu-apfs/stock/target/release/ish"
+candidate="$PWD/target/release/ish"
+"$stock" --version
+"$candidate" --version
+file "$stock" "$candidate"
+shasum -a 256 "$stock" "$candidate"
+cargo test --offline --locked -p fdu-core -p fdu-delete -p fdu-posix -- --test-threads=2
+cargo test --offline --locked --release -p ish --test fdu_pty --test fdu_snapshots
+```
+
+## Run the actual matched browser comparison
+
+Use the checked-in [ignored Rust harness](../tests/fdu_apfs_bench.rs).
+It launches the actual ish executable in a PTY, waits for the complete
+indexed selection, marks the only root row, opens confirmation and
+times Enter through the displayed deletion summary. `FDU_PROFILE=1`
+reports scan, delete worker and index application separately. No real
+data is passed to either deletion command. The native arm runs
+`/bin/rm -rf` on the same fresh disposable tree shape and times process
+start through exit. Native rm removes the selected root too; both
+arms must leave the browser root and a separate untouched sentinel.
+
+The two fixture shapes each contain 4,096 files of 16 bytes: flat has
+one file-bearing directory beneath the selected directory (4,098
+selected entries); wide has 64 siblings with 64 files apiece (4,161
+entries). Each arm gets a new tree and repeats the six order permutations.
+Use the eight-file smoke only to validate native terminal setup. Close
+other heavy builds, indexing operations and workloads before timing.
+Do not drop caches with sudo. Do not silently change exhaustion or
+skip an arm. Use an adequate quiet window, not a storage speed claim
+from the smallest run.
+
+```sh
+ISH_FDU_BASELINE="$stock" ISH_FDU_CANDIDATE="$candidate" \
+  ISH_FDU_SMOKE=1 ISH_FDU_ROUNDS=1 \
+  cargo test --offline --locked --release -p ish --test fdu_apfs_bench -- --ignored --nocapture
+set -o pipefail
+ISH_FDU_BASELINE="$stock" ISH_FDU_CANDIDATE="$candidate" ISH_FDU_ROUNDS=6 \
+  cargo test --offline --locked --release -p ish --test fdu_apfs_bench -- --ignored --nocapture \
+  | tee .work/fdu-apfs/apfs-paired.log
+```
+
+Analyze per-shape paired candidate/native ratios within each round.
+Keep every sample, including stalls/failures, and report medians,
+per-pair range, counts and whether the result repeats. Compare
+confirmation-to-summary wall with native process start-to-complete
+as the main latency gate; also report the fdu scan-inclusive wall,
+length of the worker/application phases and whole-process user+system
+CPU (native `/usr/bin/time -p`). Native rm process time includes all
+enumeration it needs. CPU is for the complete session on the fdu side
+and full native command on the rm side; it is not per-phase CPU, and
+`time -p` rounds it. Include CPU impacts rather than declaring a wall
+win that merely trades heat for speed. A passing latency result needs
+paired median ≤1.0 on **both** shapes, no failed arms and clean
+correctness; confirm a seeming tie with another counterbalanced run.
+Leave the branch unpromoted if any gate is missing.
+
+## What must remain correct
+
+- Ordinary cancellation before and during captured work: only completed
+  entries are gone, pending names are restored without replacement, and
+  statuses/counts remain true. Run the current recovery tests including
+  process death around recorded boundaries. This is process-crash
+  evidence, not device power-loss proof.
+- Keep root/ancestry/mount and exclusion checks, no-follow observations,
+  captured identity verification, and never delete unselected or
+  stale-replacement objects. Verify the excluded subtree, links and
+  hardlinks on native APFS; exercise only owned synthetic fixtures.
+- Old v1/v2 readers and single-entry cp/mv/stage contracts must still pass.
+  An older binary cannot recover a pending newer group: resolve it with
+  the compatible reader before downgrading. Never add direct stat+unlink,
+  rely on hiding the tree, treat ish’s cooperative root lock as host-wide
+  exclusion, or silently relax sync/replay to get faster numbers.
+
+## What Linux showed and what to do next
+
+Raw measurements and patches: [handoff evidence](../benches/fs/fdu-handoff/README.md).
+The earlier 6–7 s conservative Linux stock traffic dropped by large
+multiples with one durable receipt per 256 files. Even then, quiet
+ext4 grouped fdu was 3.73×/18.61× slower than rm for flat/wide. Larger
+receipts, directory group commits and a single parallel sibling fan-out
+improved that to 2.92×/4.10×, but wide CPU went up (127 → 261 ms;
+rm 34 ms). The sharded positive control did not help: best safe flat
+wall/CPU 91.95/73.91 ms versus rm 33.58/33.44 ms. More shards
+increased CPU to 363 ms at eight workers. The measured flat
+capture/verify/unlink interval alone was 66.36 ms versus 40.99 ms
+for the complete native control; skipping unneeded syncs did not
+provide a path to parity. Neither experiment is enabled by this branch.
+
+1. Get the matched **stock vs integrated** APFS numbers first. If useful
+   run the grouped-only selector to isolate the bookkeeping effect;
+   keep the axes and quiet conditions the same.
+2. Instrument or trace APFS capture, identity, unlink and barriers
+   with a supported native profiler only if the worker still dominates.
+   Attribute costs using existing boundaries if tracing is unavailable.
+   Investigate only the measured bottleneck. Do not repeat the Linux
+   flat sharding sweep unless native data gives a new reason.
+3. Try the archived experiments separately only to explain a native
+   observation, not as default code. See the evidence README for exact
+   reproducible selectors, patch order and known Linux results.
+   A different fast path needs a supported, reviewed atomic
+   identity-conditioned remove or a verifiably exclusive mutation
+   primitive, not a heuristic. If native APFS also misses parity with
+   these guarantees, report the measured constraint rather than
+   promoting numbers below the gate or changing the user contract.

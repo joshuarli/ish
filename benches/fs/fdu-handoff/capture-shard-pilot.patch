@@ -1,0 +1,390 @@
+diff --git a/crates/fdu-posix/src/quarantine.rs b/crates/fdu-posix/src/quarantine.rs
+index 7a02937..f7f63a9 100644
+--- a/crates/fdu-posix/src/quarantine.rs
++++ b/crates/fdu-posix/src/quarantine.rs
+@@ -450,8 +450,13 @@ fn recover_directory(root: BorrowedFd<'_>, directory: BorrowedFd<'_>, workspace:
+     visit_names(directory, |name| {
+         let bytes = name.as_bytes();
+         if bytes == b"header" { return Ok(()); }
+-        if !legacy && let Some(result) = group::recover_name(root, directory, workspace, mount, &name) {
+-            return result;
++        if !legacy {
++            if let Some(result) = group::recover_shard(root, directory, workspace, mount, &name) {
++                return result;
++            }
++            if let Some(result) = group::recover_name(root, directory, workspace, mount, &name) {
++                return result;
++            }
+         }
+         if bytes.starts_with(b"pending-") {
+             if !legacy { return Err(retained(workspace, Some(&name), invalid("unpublished recovery record requires inspection"))); }
+diff --git a/crates/fdu-posix/src/quarantine/group.rs b/crates/fdu-posix/src/quarantine/group.rs
+index b9e26d9..36bcef2 100644
+--- a/crates/fdu-posix/src/quarantine/group.rs
++++ b/crates/fdu-posix/src/quarantine/group.rs
+@@ -8,6 +8,9 @@ const MAGIC: &[u8] = b"fdu capture group\0\x01";
+ pub const MAX_BATCH_ENTRIES: usize = 4096;
+ const JOURNAL_SUFFIX: &str = ".group";
+ const CAPTURE_SUFFIX: &str = ".captured";
++const SHARD_HEADER: &[u8] = b"fdu capture shard\0\x01";
++const SHARD_PREFIX: &str = "group-shard-";
++const MAX_SHARDS: usize = 8;
+ 
+ struct Member {
+     name: OsString,
+@@ -242,7 +245,9 @@ impl Session {
+                 chunk.push(pending.next().expect("peeked request"));
+             }
+             let end = offset + chunk.len();
+-            if let Err(error) = self.remove_group(parent, chunk, &mut outcomes[offset..end], &mut authorize) {
++            if let Err(error) = self.remove_group(
++                parent, chunk, &mut outcomes[offset..end], self.directory.as_fd(), false, &mut authorize,
++            ) {
+                 fill_unsolved(&mut outcomes[offset..end], &error);
+                 if error.kind() == io::ErrorKind::Interrupted || self.recovery_required() {
+                     fill_unsolved(&mut outcomes[end..], &error);
+@@ -259,6 +264,8 @@ impl Session {
+         parent: BorrowedFd<'_>,
+         requests: Vec<Retirement>,
+         outcomes: &mut [Option<Result<Removal, RemovalError>>],
++        directory: BorrowedFd<'_>,
++        skip_repeated_parent_sync: bool,
+         authorize: &mut impl FnMut(Boundary) -> io::Result<()>,
+     ) -> io::Result<()> {
+         self.require_owner()?;
+@@ -296,7 +303,6 @@ impl Session {
+         let record = journal_name(id);
+         let pending = OsString::from(format!("pending-group-{id}"));
+         let encoded = group.encode()?;
+-        let directory = self.directory.as_fd();
+         if let Err(error) = publish(directory, &pending, &record, &encoded) {
+             // No capture has been attempted. A failed publication may have
+             // left either name; do not discard an ambiguous receipt.
+@@ -304,6 +310,7 @@ impl Session {
+             return Err(retained(&self.name, None, error));
+         }
+ 
++        let mut source_durable = false;
+         let work = (|| {
+             authorize(Boundary::IntentPublished)?;
+             authorize(Boundary::BeforeCapture)?;
+@@ -330,6 +337,7 @@ impl Session {
+                 }
+             }
+             sync(parent)?;
++            source_durable = true;
+             authorize(Boundary::CaptureParentSynced)?;
+             sync(directory)?;
+             authorize(Boundary::CaptureDirectorySynced)?;
+@@ -389,7 +397,14 @@ impl Session {
+             sync(directory)?;
+             authorize(Boundary::RemovalDirectorySynced)?;
+             authorize(Boundary::BeforeParentSync)?;
+-            sync(parent)?;
++            // In the all-success case no mutation in the source parent
++            // follows its capture barrier. The unlinks above are all in
++            // the private shard, and restores sync both dirs themselves.
++            if !skip_repeated_parent_sync || !source_durable
++                || entries.iter().any(|entry| entry.state == State::Retained)
++            {
++                sync(parent)?;
++            }
+             authorize(Boundary::ParentSynced)?;
+             if entries.iter().any(|entry| entry.state == State::Retained) {
+                 return Err(retained_error.unwrap_or_else(|| invalid("a grouped capture needs recovery")));
+@@ -453,3 +468,132 @@ fn restore_member(
+ fn capture_error(capture: &OsStr, name: &OsStr, error: io::Error) -> io::Error {
+     io::Error::new(error.kind(), format!("grouped capture {capture:?} for {name:?}: {error}"))
+ }
++
++struct Shard {
++    name: OsString,
++    directory: OwnedFd,
++}
++
++fn shard_header(root: BorrowedFd<'_>, enclosing: BorrowedFd<'_>, shard: BorrowedFd<'_>) -> io::Result<Vec<u8>> {
++    let (root, mount) = directory_state(root)?;
++    let (enclosing, enclosing_mount) = directory_state(enclosing)?;
++    let (shard, shard_mount) = directory_state(shard)?;
++    if mount != enclosing_mount || mount != shard_mount {
++        return Err(invalid("capture shard is not on the bound mount"));
++    }
++    let mut header = SHARD_HEADER.to_vec();
++    put_identity(&mut header, root);
++    put_identity(&mut header, enclosing);
++    put_identity(&mut header, shard);
++    header.extend_from_slice(&rustix::process::geteuid().as_raw().to_le_bytes());
++    put_mount(&mut header, &mount)?;
++    Ok(header)
++}
++
++pub(super) fn recover_shard(
++    root: BorrowedFd<'_>,
++    enclosing: BorrowedFd<'_>,
++    workspace: &OsStr,
++    mount: &MountIdentity,
++    name: &OsStr,
++) -> Option<io::Result<()>> {
++    let suffix = name.as_bytes().strip_prefix(SHARD_PREFIX.as_bytes())?;
++    let workspace = std::path::Path::new(workspace).join(name);
++    let report_workspace = workspace.as_os_str();
++    Some((|| {
++        if !canonical_number(suffix).is_some_and(|id| id < MAX_SHARDS as u64) {
++            return Err(retained(report_workspace, None, invalid("invalid capture shard identifier")));
++        }
++        let directory = fs::openat(enclosing, name, DIRECTORY_FLAGS, Mode::empty())?;
++        let directory = directory.as_fd();
++        validate_directory(directory, false)?;
++        if read(directory, OsStr::new("header"), false)? != shard_header(root, enclosing, directory)? {
++            return Err(invalid("capture shard header or identity mismatch"));
++        }
++        visit_names(directory, |entry| {
++            if entry == "header" {
++                return Ok(());
++            }
++            recover_name(root, directory, report_workspace, mount, &entry)
++                .unwrap_or_else(|| Err(retained(report_workspace, Some(&entry),
++                    invalid("unrecognized capture-shard object"))))
++        })?;
++        close_shard(enclosing, directory, name)?;
++        sync(enclosing)
++    })().map_err(|error| retained(report_workspace, None, error)))
++}
++
++fn close_shard(
++    enclosing: BorrowedFd<'_>, directory: BorrowedFd<'_>, name: &OsStr,
++) -> io::Result<()> {
++    visit_names(directory, |entry| {
++        if entry == "header" { Ok(()) } else { Err(invalid("capture shard has unresolved records")) }
++    })?;
++    fs::unlinkat(directory, c"header", AtFlags::empty())?;
++    sync(directory)?;
++    fs::unlinkat(enclosing, name, AtFlags::REMOVEDIR)?;
++    Ok(())
++}
++
++impl Session {
++    /// Isolated Linux pilot API, not used by fdu or transfer callers.
++    pub fn probe_remove_sharded(
++        &self,
++        parent: BorrowedFd<'_>,
++        requests: Vec<Retirement>,
++        workers: usize,
++        skip_repeated_parent_sync: bool,
++        authorize: impl Fn(usize, Boundary) -> io::Result<()> + Sync,
++    ) -> io::Result<Vec<Result<Removal, RemovalError>>> {
++        self.require_owner()?;
++        if workers == 0 || workers > MAX_SHARDS || requests.len() < workers
++            || requests.len() > MAX_BATCH_ENTRIES
++            || requests.iter().any(|r| r.parents != requests[0].parents)
++            || !unique_names(requests.iter().map(|request| request.name.as_os_str()))
++        {
++            return Err(invalid("invalid bounded sharded batch"));
++        }
++        let enclosing = self.directory.as_fd();
++        let mut shards = Vec::with_capacity(workers);
++        for id in 0..workers {
++            let name = OsString::from(format!("{SHARD_PREFIX}{id}"));
++            fs::mkdirat(enclosing, &name, Mode::RWXU)?;
++            let directory = open_created_directory(enclosing, &name)?;
++            let header = shard_header(self.root.as_fd(), enclosing, directory.as_fd())?;
++            publish(directory.as_fd(), OsStr::new("pending-header"), OsStr::new("header"), &header)?;
++            shards.push(Shard { name, directory });
++        }
++        sync(enclosing)?;
++
++        let mut requests = requests.into_iter();
++        let total = requests.len();
++        let mut outcomes = Vec::with_capacity(total);
++        std::thread::scope(|scope| {
++            let mut jobs = Vec::with_capacity(workers);
++            let authorize = &authorize;
++            for (id, shard) in shards.iter().enumerate() {
++                let count = total / workers + usize::from(id < total % workers);
++                let chunk: Vec<_> = requests.by_ref().take(count).collect();
++                jobs.push(scope.spawn(move || {
++                    let mut result = Vec::with_capacity(count);
++                    result.resize_with(count, || None);
++                    if let Err(error) = self.remove_group(
++                        parent, chunk, &mut result, shard.directory.as_fd(),
++                        skip_repeated_parent_sync, &mut |point| authorize(id, point),
++                    ) {
++                        fill_unsolved(&mut result, &error);
++                    }
++                    batch_unfinished_outcomes(result)
++                }));
++            }
++            for job in jobs {
++                outcomes.extend(job.join().expect("capture worker did not panic"));
++            }
++        });
++        for shard in &shards {
++            close_shard(enclosing, shard.directory.as_fd(), &shard.name)?;
++        }
++        sync(enclosing)?;
++        Ok(outcomes)
++    }
++}
+diff --git a/crates/fdu-posix/tests/recovery.rs b/crates/fdu-posix/tests/recovery.rs
+index 0271719..6a4d0e5 100644
+--- a/crates/fdu-posix/tests/recovery.rs
++++ b/crates/fdu-posix/tests/recovery.rs
+@@ -75,6 +75,30 @@ fn crash_batch_child() {
+     panic!("crash boundary was not reached");
+ }
+ 
++#[test]
++#[ignore = "subprocess fixture for sharded journal interruption"]
++fn crash_sharded_child() {
++    let Some(root) = std::env::var_os("ISH32_CRASH_ROOT") else { return };
++    let root = PathBuf::from(root);
++    let fd = fs::File::open(&root).unwrap();
++    let session = Session::start(fd.as_fd()).unwrap();
++    let requests = ["source-a", "source-b", "source-c"].into_iter()
++        .map(|name| Retirement::new(Vec::new(), name.into(), expected(&root.join(name))).unwrap())
++        .collect();
++    let together = std::sync::Barrier::new(2);
++    let _ = session.probe_remove_sharded(fd.as_fd(), requests, 2, true, |_, point| {
++        if point == Boundary::BeforeUnlink {
++            if together.wait().is_leader() {
++                println!("fdu-group-ready");
++                std::io::stdout().flush().unwrap();
++            }
++            loop { std::thread::park() }
++        }
++        Ok(())
++    });
++    panic!("shard boundary was not reached");
++}
++
+ fn prepare_group() -> Fixture {
+     let fixture = Fixture::new();
+     for name in ["source-a", "source-b", "source-c"] {
+@@ -85,9 +109,13 @@ fn prepare_group() -> Fixture {
+ }
+ 
+ fn interrupt_group(boundary: Boundary) -> Fixture {
++    interrupt_group_child("crash_batch_child", boundary)
++}
++
++fn interrupt_group_child(entry: &str, boundary: Boundary) -> Fixture {
+     let fixture = prepare_group();
+     let mut child = Command::new(std::env::current_exe().unwrap())
+-        .args(["--exact", "crash_batch_child", "--ignored", "--nocapture"])
++        .args(["--exact", entry, "--ignored", "--nocapture"])
+         .env("ISH32_CRASH_ROOT", &fixture.0)
+         .env("ISH32_CRASH_BOUNDARY", format!("{boundary:?}"))
+         .stdout(Stdio::piped())
+@@ -147,6 +175,40 @@ fn killed_batch_restores_every_unlinked_capture() {
+     }
+ }
+ 
++#[test]
++fn killed_shards_restore_every_pending_capture() {
++    let fixture = interrupt_group_child("crash_sharded_child", Boundary::BeforeUnlink);
++    verify_group_replay(&fixture, 0);
++}
++
++#[test]
++fn cancelled_shards_keep_unselected_data() {
++    let fixture = prepare_group();
++    let root = fixture.root();
++    let session = Session::start(root.as_fd()).unwrap();
++    let names = ["source-a", "source-b", "source-c"];
++    let requests = names.into_iter()
++        .map(|name| Retirement::new(Vec::new(), name.into(), expected(&fixture.0.join(name))).unwrap())
++        .collect();
++    let outcomes = session.probe_remove_sharded(root.as_fd(), requests, 2, true, |_, point| {
++        if point == Boundary::BeforeUnlink {
++            Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "ordinary fixture cancellation"))
++        } else {
++            Ok(())
++        }
++    }).unwrap();
++    assert_eq!(outcomes.len(), 3);
++    for (name, outcome) in names.into_iter().zip(outcomes) {
++        let error = outcome.unwrap_err();
++        assert!(!error.removed);
++        assert_eq!(error.error.kind(), std::io::ErrorKind::Interrupted);
++        assert_eq!(fs::read(fixture.0.join(name)).unwrap(), name.as_bytes());
++    }
++    assert_eq!(fs::read(fixture.0.join("untouched")).unwrap(), b"kept");
++    session.finish().unwrap();
++    assert_eq!(fs::read_dir(&fixture.0).unwrap().count(), 4);
++}
++
+ #[test]
+ fn killed_group_recovery_never_finishes_pending_deletion() {
+     let fixture = interrupt_group(Boundary::Unlinked);
+diff --git a/crates/fdu-posix/examples/shard_pilot.rs b/crates/fdu-posix/examples/shard_pilot.rs
+new file mode 100644
+index 0000000..7427739
+--- /dev/null
++++ b/crates/fdu-posix/examples/shard_pilot.rs
+@@ -0,0 +1,66 @@
++use fdu_posix::identity::{EntryIdentity, EntryType, FileIdentity};
++use fdu_posix::quarantine::{Boundary, Removal, Retirement, Session};
++use std::fs;
++use std::os::fd::AsFd;
++use std::os::unix::fs::MetadataExt;
++use std::path::Path;
++use std::sync::atomic::{AtomicUsize, Ordering};
++use std::time::Instant;
++
++fn main() {
++    let mut args = std::env::args_os().skip(1);
++    let root_path = args.next().unwrap();
++    let root_path = Path::new(&root_path);
++    let mode = args.next().unwrap().into_string().unwrap();
++    let workers: usize = mode.trim_end_matches('s').parse().unwrap();
++    let skip_repeat = mode.ends_with('s');
++    let root = fs::File::open(root_path).unwrap();
++    let request_start = Instant::now();
++    let mut requests = Vec::with_capacity(4096);
++    assert_eq!(fs::read_dir(root_path).unwrap().count(), 4096);
++    for slot in 0..4096 {
++        let name = format!("fixture-{slot:04}");
++        let stat = fs::symlink_metadata(root_path.join(&name)).unwrap();
++        assert!(stat.file_type().is_file());
++        let file = FileIdentity { device: stat.dev(), inode: stat.ino() };
++        requests.push(Retirement::new(Vec::new(), name.into(), EntryIdentity {
++            file, kind: EntryType::RegularFile,
++        }).unwrap());
++    }
++    let request_ms = request_start.elapsed().as_secs_f64()*1000.0;
++    let started = Instant::now();
++    let session = Session::start(root.as_fd()).unwrap();
++    let groups = AtomicUsize::new(0);
++    let captured = AtomicUsize::new(0);
++    let unlinked = AtomicUsize::new(0);
++    let observe = |boundary| {
++        let counter = match boundary {
++            Boundary::IntentPublished => Some(&groups),
++            Boundary::Captured => Some(&captured),
++            Boundary::Unlinked => Some(&unlinked),
++            _ => None,
++        };
++        if let Some(counter) = counter {
++            counter.fetch_add(1, Ordering::Relaxed);
++        }
++        Ok(())
++    };
++    let outcomes = if workers == 0 {
++        session.remove_batch(root.as_fd(), requests, observe)
++    } else {
++        session.probe_remove_sharded(root.as_fd(), requests, workers, skip_repeat, |_, point| observe(point)).unwrap()
++    };
++    assert_eq!(outcomes.len(), 4096);
++    for outcome in outcomes {
++        assert_eq!(outcome.unwrap(), Removal::Removed);
++    }
++    session.finish().unwrap();
++    drop(session);
++    let wall = started.elapsed().as_secs_f64()*1000.0;
++    assert_eq!(fs::read_dir(root_path).unwrap().count(), 0);
++    assert_eq!(captured.load(Ordering::Relaxed), 4096);
++    assert_eq!(unlinked.load(Ordering::Relaxed), 4096);
++    Session::check_recovery(root.as_fd()).unwrap();
++    println!("worker_ms={wall:.3} index_ms={request_ms:.3} groups={} captures=4096 unlinks=4096",
++        groups.load(Ordering::Relaxed));
++}
