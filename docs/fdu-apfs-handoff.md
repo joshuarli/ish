@@ -1,10 +1,11 @@
 # Continue fdu deletion qualification on native Apple Silicon
 
-The branch now defaults to fast deletion in the macOS browser. The
+Fast deletion is the default in the macOS browser. The
 [owner decision](rfc/ISH-32-capture-and-retire.md#decision) accepts
 checked unlink on idle trees. A replacement after the last check can
 be deleted. Use `--guarded-delete` for the journaled protocol.
-The default branch and installed shell are unchanged.
+The owner promoted it on 2026-12-19 on the busy-host evidence below,
+waiving the quiet-host repeat as a merge condition.
 
 ## Reproduce the fast default
 
@@ -48,8 +49,8 @@ and do not qualify filesystem throughput.
 
 Fast deletion met the paired wall-time target on both shapes in both
 sweeps. All 72 arms passed. The host was busy with a VM and other work,
-so the paired ratios are the evidence. Absolute latency remains
-unqualified until the comparison is repeated on a quiet host.
+so the paired ratios are the evidence. Absolute latency is not
+qualified.
 
 | Shape | Previous guarded | Fast default | Native rm |
 | --- | ---: | ---: | ---: |
