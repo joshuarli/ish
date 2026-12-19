@@ -144,10 +144,32 @@ busy Mac, so treat this as a direction, not a qualification.
 
 Fast deletion on Linux is only worthwhile with non-durable unlink, the
 guarantee `rm` gives. The owner accepted that on 2026-12-19, so the fast
-engine skips parent syncs on Linux. The Linux browser keeps guarded deletion
-until a native host confirms these ratios. The
+engine skips parent syncs on Linux. The
 [raw samples](../benches/fs/fdu-handoff/linux-lean.csv) also cover one and four
 workers.
+
+#### Native host
+
+A native ext4 host confirmed the ratios on 2026-12-19: a 16-core Ryzen 9 9950X
+with NVMe storage, kernel 7.3.9, at ish `ea84f3e`. All `fdu-delete` tests
+passed there. The programs ran in the pinned musl container against a directory
+on the host's ext4 root. The host was busy (load 20 to 34 on 32 threads), so
+read the paired ratios, not the times. Each cell is the median ratio to GNU
+coreutils 9.11 `rm -rf` over six rounds, or four at 200,000 entries.
+
+| Tree | Entries | Wall | CPU | Wall range | Wall, 4 workers | CPU, 4 workers | Wall with `fsync` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Flat | 30,000 | 0.58× | 1.13× | 0.54–0.96× | 0.45× | 1.72× | 1.44× |
+| Wide | 30,000 | 0.47× | 0.99× | 0.37–0.50× | 0.31× | 1.24× | 2.11× |
+| Mixed | 30,000 | 0.48× | 1.04× | 0.26–0.65× | 0.30× | 1.25× | 3.09× |
+| Deep | 30,000 | 0.60× | 1.18× | 0.44–0.87× | 0.35× | 1.26× | 52.28× |
+| Wide | 200,000 | 0.47× | 1.02× | 0.30–0.52× | 0.32× | 1.14× | not run |
+
+Fast deletion beat `rm` in every paired round. Unlike APFS, ext4 keeps scaling
+past two workers, at a higher CPU cost; the engine still uses two on both
+systems. The [raw samples](../benches/fs/fdu-handoff/linux-native.csv) also
+cover one and eight workers. The Linux browser keeps guarded deletion until the
+owner changes the default.
 
 ## Original guarded qualification
 

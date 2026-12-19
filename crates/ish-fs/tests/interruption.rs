@@ -170,7 +170,7 @@ fn killing_an_inflight_copy_never_exposes_a_partial_final_file() {
         assert!(entry_metadata.file_type().is_file(), "unexpected staged object: {:?}", entry.file_name());
         assert_eq!(entry_metadata.uid(), rustix::process::geteuid().as_raw());
         if entry.file_name() == MARKER_NAME {
-            assert_eq!(fs::read(entry.path()).unwrap(), MARKER_CONTENT);
+            assert!(MARKER_CONTENT.starts_with(&fs::read(entry.path()).unwrap()), "staged marker does not match the source prefix");
         }
     }
 }

@@ -376,9 +376,7 @@ impl PtyShell {
         let mut buf = std::mem::take(&mut *self.pending_output.borrow_mut());
         let mut terminal = self.terminal.borrow_mut();
         let deadline = terminal.deadline(std::time::Duration::from_millis(timeout_ms));
-        terminal.drain(deadline).expect("drain shell output");
-        let output_length = terminal.raw_output().len();
-        if output_length != self.output_offset.get() || terminal
+        if terminal.raw_output().len() != self.output_offset.get() || terminal
                 .wait_for_output(deadline)
                 .expect("wait for shell output") {
             let _ = terminal
@@ -4852,6 +4850,17 @@ fn output_beyond_the_capture_limit_still_reaches_the_terminal_and_the_shell_cont
     assert!(sh.run_command("echo alive").contains("alive"));
 }
 
+#[test]
+fn output_left_in_the_relay_when_the_command_exits_keeps_its_line_endings() {
+    let sh = PtyShell::spawn();
+    sh.type_str("seq 1 15000");
+    sh.enter();
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let output = sh.wait_for("15000\r", 20000);
+    sh.wait_for_prompt_after_line_advance(5000);
+    assert!(!output.contains("\r\r\n"), "the relayed tail was translated twice");
+}
+
 /// Paste a 9 KiB payload via bracketed paste and verify the shell
 /// instantly rejects it with "[paste exceeded 8KB limit]".
 #[test]
@@ -5446,7 +5455,7 @@ fn osc133_cancelled_input_has_no_execution_marker() {
     sh.ctrl_c();
     let _ = sh.read_timeout(500);
     sh.type_str("echo after\r");
-    let _ = sh.wait_for("after", 3000);
+    let _ = sh.wait_for("\x1b]133;D;0\x07", 3000);
     let raw = sh.raw_output_bytes();
     let d130 = osc133_positions(&raw, b"\x1b]133;D;130\x07");
     assert!(!d130.is_empty(), "cancelled input should close prompt with D;130: {:?}", String::from_utf8_lossy(&raw));
