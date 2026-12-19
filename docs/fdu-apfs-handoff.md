@@ -1,14 +1,90 @@
 # Continue fdu deletion qualification on native Apple Silicon
 
-**State: experiment, not approved for production.** This branch combines
-the bookkeeping from #95 and guarded same-parent journal from #96 once.
-It does not change the default branch or ship a release. The hard gate is
+The branch now defaults to fast deletion in the macOS browser. The
+[owner decision](rfc/ISH-32-capture-and-retire.md#decision) accepts
+checked unlink on idle trees. A replacement after the last check can
+be deleted. Use `--guarded-delete` for the journaled protocol.
+The default branch and installed shell are unchanged.
+
+## Reproduce the fast default
+
+Use the APFS setup and ignored PTY harness below. For the new comparison
+substitute `d0dfa7444e1c7c2ab71fa0282f5437d2a2b5638b` as the stock
+commit and check out `551adb5d841dcf2cab482914b6d4097b8ad4ac7d` as
+the candidate. Both run the unmodified `fdu --interactive browser`
+command. Run one smoke followed by two six-round sweeps, saving the
+logs separately. Each sweep includes all six arm orders per shape.
+Pair by sweep, shape, and round before dividing the times.
+
+The release binaries used the same Mac, SDK, Rust toolchain and storage
+as the original comparison. They had separate build outputs, warm caches
+and freshly written fixtures. SHA-256 digests follow.
+
+| Arm | Binary SHA-256 |
+| --- | --- |
+| Previous guarded default | `bb89c77b91d1f265d7eec4995cbeab9c0fe593c7a32347219cb5e2290b32330b` |
+| Fast default | `65b3426bff8bb8a9aa5c020339622f402fdbea9aa265ca27d5862322f4855754` |
+
+The [exploratory sweeps](../benches/fs/fdu-handoff/apfs-experiments.csv)
+explain the design. Each row below identifies a separate run. Their
+times are excluded from the final comparison.
+
+| Run | Base | Candidate |
+| --- | --- | --- |
+| direct | Previous guarded default | Checked direct removal with session setup and per-entry sync |
+| locked | direct | Root lock and recovery without creating an empty journal |
+| batch | locked | Sync the parent once per file batch |
+| wake | batch | Wait on worker events between terminal polls |
+| siblings | wake | Split sibling directories into two groups at the selected root |
+| opt | Previous guarded default | Add two-way full file batch splitting and exercise the initial opt-in UI |
+
+Separate instrumentation on eight files showed 2.75 ms inside the
+worker and 169 ms through the displayed summary. The browser had been
+waiting for input before checking completion. Waking on deletion events
+also benefits guarded sessions. These small fixtures diagnose the wait
+and do not qualify filesystem throughput.
+
+## Fast default result, 2026-12-19
+
+Fast deletion met the paired wall-time target on both shapes in both
+sweeps. All 72 arms passed. The host was busy with a VM and other work,
+so the paired ratios are the evidence. Absolute latency remains
+unqualified until the comparison is repeated on a quiet host.
+
+| Shape | Previous guarded | Fast default | Native rm |
+| --- | ---: | ---: | ---: |
+| Flat, median wall | 1,143 ms | 265 ms | 425 ms |
+| Wide, median wall | 2,049 ms | 300 ms | 358 ms |
+| Flat, median CPU | 625 ms | 300 ms | 250 ms |
+| Wide, median CPU | 735 ms | 415 ms | 250 ms |
+
+Ratios below are fast default over native rm, paired within each round,
+with the median followed by the range.
+
+| Shape | Sweep 1 wall | Sweep 2 wall | Combined wall | Combined CPU | Rounds faster than rm |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Flat | 0.59× (0.46–1.17×) | 0.68× (0.59–0.92×) | 0.62× (0.46–1.17×) | 1.21× (1.00–1.43×) | 11 of 12 |
+| Wide | 0.76× (0.31–2.03×) | 0.78× (0.73–1.07×) | 0.78× (0.31–2.03×) | 1.67× (1.33–1.77×) | 10 of 12 |
+
+The wall-time win uses two workers and costs more CPU than rm. CPU is
+for the whole browser session, including its scan. It is about half the
+previous guarded default on both shapes.
+
+The [raw samples](../benches/fs/fdu-handoff/apfs-fast.csv) include an
+`interrupted` run of 15 flat arms. The session driving it ended before the
+sweep finished, so it was rerun in full as `sweep2`. The partial run is
+excluded from the tables.
+
+## Original guarded qualification
+
+The original experiment combined the bookkeeping from #95 and guarded
+same-parent journal from #96. The guarded goal remains
 to **at least match native `/bin/rm -rf`** on both flat and wide APFS
 fixtures without weakening confirmed identity, recovery, cancellation or
 exclusion behavior. Linux did not pass this gate. Do not call this done
 based on the improvement over old fdu.
 
-## Apple Silicon result, 2026-12-19
+## Guarded Apple Silicon result, 2026-12-19
 
 The integrated build beat stock and lost to native rm in every round on
 both shapes. Keep the experiment unpromoted. The host was busy (load
@@ -33,8 +109,9 @@ range of those six ratios. Flat wall was 3.17× (2.26–5.99×) and CPU
 2.60× (2.43–2.83×). Wide wall was 5.41× (4.42–6.76×) and CPU 2.95×
 (2.75–3.00×). All six smoke arms and all 36 full arms passed.
 
-The worker accounted for over 99.9% of confirmation time in every
-integrated run. In a separate one-round run, `sample PID 1 1` on the
+The worker interval accounted for over 99.9% of confirmation time in
+every integrated run. This interval includes the browser waiting to
+observe completion. In a separate one-round run, `sample PID 1 1` on the
 flat candidate during deletion found 316 of 613 `delete_files_batch`
 samples in capture rename and 201 in unlink. Receipt publication took
 80 samples, including 67 in `fcntl`. These are sampled stacks from one
@@ -54,7 +131,7 @@ APFS SSD (disk3s1 Data, encrypted at rest, FileVault off, 994.7 GB,
 | `ish 0.0.0 (0053a2e58af8)` | `adbc1dec1bb7d835f39fed49251b167bbdf36c0a0c51903ecb618f1c57ba0e2c` |
 | `ish 0.0.0 (b21abb8f2f7e)` | `9d59d0bbbb2511a0c4323a8b706d4b648004a559e50aff29641008d408caaa14` |
 
-## Select the exact inputs
+## Select the original guarded inputs
 
 | Input | Immutable selector |
 | --- | --- |
@@ -172,7 +249,7 @@ paired median ≤1.0 on **both** shapes, no failed arms and clean
 correctness; confirm a seeming tie with another counterbalanced run.
 Leave the branch unpromoted if any gate is missing.
 
-## What must remain correct
+## What must remain correct for guarded deletion
 
 - Ordinary cancellation before and during captured work: only completed
   entries are gone, pending names are restored without replacement, and

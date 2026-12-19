@@ -1,7 +1,7 @@
 # fdu deletion experiments carried forward
 
-The [native APFS handoff](../../../docs/fdu-apfs-handoff.md) is the next
-step, not a promotion. [Draft #95](https://github.com/joshuarli/ish/pull/95)
+The [native APFS handoff](../../../docs/fdu-apfs-handoff.md) records the
+guarded and fast-mode comparisons. [Draft #95](https://github.com/joshuarli/ish/pull/95)
 contains bookkeeping and stock measurements; [draft #96](https://github.com/joshuarli/ish/pull/96)
 contains the same-parent recovery receipt. Their product source is present
 once in this continuation branch. The two patches in this directory are

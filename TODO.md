@@ -27,7 +27,7 @@ won't-do decisions.
 
 - **Area:** Filesystem
 - **Where:** `crates/fdu-delete`, `crates/fdu-posix/src/quarantine.rs`, `src/fdu_browser.rs`.
-- **Problem:** Normal `fdu` deletion still publishes one intent file per entry. On Linux each intent file is synced; files share namespace barriers but directory retirement still uses the single-entry protocol. The [Linux baseline](benches/fs/results-fdu-linux.md) separates worker time and UI bookkeeping and shows that bookkeeping changes alone cannot close the gap to native `rm`.
+- **Status:** The guarded prototype groups up to 256 files per parent. [Guarded APFS measurements](docs/fdu-apfs-handoff.md) missed parity. The owner approved fast deletion by default in the macOS browser on 2026-12-19. It retains root locking and checks before unlink but accepts a concurrent replacement race. `--guarded-delete` requires journaled capture. Keep the guarded performance question separate from qualification of the new default.
 - **Recommendation:** Establish a matched APFS baseline independently. Prototype on Linux a bounded, versioned, guarded per-parent batch record for `fdu`, containing the same observations and capture names; validate it before capturing anything. Preserve existing root, mount, exclusion and captured-object identity checks, private capture, no-replace restore, cancellation and accurate partial outcomes. Keep `cp`/`mv` unchanged. Treat any relaxation of ISH-32's durability contract as a separate owner decision, not an optimization flag. Keep old readers and fail closed on ambiguity. Require disposable process-interruption/recovery controls and paired native benchmarks before changing the default.
 - **Fix with:** none
 - **Effort:** L
