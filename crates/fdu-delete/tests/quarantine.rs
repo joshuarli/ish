@@ -4,7 +4,7 @@ use std::fs;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 
 struct Scratch(PathBuf);
@@ -136,6 +136,95 @@ fn idle_tree_skips_replacements_size_changes_and_invalid_components() {
         assert_eq!(outcome.kind, if outcome.node == invalid { OutcomeKind::Failed } else { OutcomeKind::Changed });
     }
     assert_eq!(entries(root), ["empty", "file", "other"]);
+}
+
+fn add_directory(tree: &mut Tree, parent: NodeId, path: &Path, files: usize) -> NodeId {
+    use std::os::unix::ffi::OsStrExt;
+    fs::create_dir(path).unwrap();
+    let directory = append(tree, parent, path.file_name().unwrap().as_bytes(), EntryType::Directory, identity(path));
+    for index in 0..files {
+        let name = format!("f{index}");
+        let file = path.join(&name);
+        fs::write(&file, b"").unwrap();
+        append(tree, directory, name.as_bytes(), EntryType::RegularFile, identity(&file));
+    }
+    directory
+}
+
+#[test]
+fn idle_tree_reports_each_entry_once_across_split_siblings_and_batches() {
+    let scratch = Scratch::new("idle-split");
+    let root = &scratch.0;
+    let selected_path = root.join("selected");
+    let mut tree = new_tree(root);
+    let top = tree.root();
+    let selected = add_directory(&mut tree, top, &selected_path, 3);
+    add_directory(&mut tree, selected, &selected_path.join("batched"), 300);
+    add_directory(&mut tree, selected, &selected_path.join("small"), 1);
+    let gained = add_directory(&mut tree, selected, &selected_path.join("gained"), 1);
+    let total = tree.len() - 1;
+    let plan = create_plan(Arc::new(tree), &[selected]).unwrap().for_idle_tree();
+    fs::write(selected_path.join("gained/late"), b"late").unwrap();
+
+    let outcomes = execute_plan(root, plan, false).unwrap();
+    let nodes: std::collections::HashSet<_> = outcomes.iter().map(|outcome| outcome.node.index()).collect();
+    assert_eq!((outcomes.len(), nodes.len()), (total, total));
+    let mut kept: Vec<_> = outcomes.iter().filter(|outcome| outcome.kind != OutcomeKind::Deleted).map(|outcome| outcome.node.index()).collect();
+    kept.sort_unstable();
+    assert_eq!(kept, [selected.index(), gained.index()]);
+    assert_eq!(entries(&selected_path), ["gained"]);
+    assert_eq!(entries(&selected_path.join("gained")), ["late"]);
+}
+
+#[test]
+fn idle_tree_cancellation_during_split_siblings_matches_the_disk() {
+    const DIRECTORIES: usize = 112;
+    const FILES: usize = 64;
+    let scratch = Scratch::new("idle-cancel");
+    let root = &scratch.0;
+    let selected_path = root.join("selected");
+    let mut tree = new_tree(root);
+    let top = tree.root();
+    let selected = add_directory(&mut tree, top, &selected_path, 0);
+    let mut files = std::collections::HashMap::new();
+    for directory in 0..DIRECTORIES {
+        let path = selected_path.join(format!("d{directory}"));
+        let node = add_directory(&mut tree, selected, &path, FILES);
+        for file in tree.children(node) {
+            files.insert(file.index(), path.join(std::str::from_utf8(tree.name(file).unwrap()).unwrap()));
+        }
+    }
+    let total = tree.len() - 1;
+    let plan = create_plan(Arc::new(tree), &[selected]).unwrap().for_idle_tree();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let (sender, receiver) = mpsc::sync_channel(0);
+    let descriptor: OwnedFd = fs::File::open(root).unwrap().into();
+    let mut outcomes = Vec::new();
+    std::thread::scope(|scope| {
+        scope.spawn(|| execute(descriptor, plan, Arc::clone(&cancelled), sender));
+        let first = receiver.recv().unwrap();
+        cancelled.store(true, Ordering::Relaxed);
+        for event in std::iter::once(first).chain(&receiver) {
+            match event {
+                DeleteEvent::Outcomes(batch) => outcomes.extend(batch),
+                DeleteEvent::Failed { message } => panic!("{message}"),
+                DeleteEvent::Progress { .. } | DeleteEvent::Diagnostic { .. } | DeleteEvent::Finished => {}
+            }
+        }
+    });
+
+    let nodes: std::collections::HashSet<_> = outcomes.iter().map(|outcome| outcome.node.index()).collect();
+    assert_eq!((outcomes.len(), nodes.len()), (total, total));
+    for kind in [OutcomeKind::Deleted, OutcomeKind::Cancelled] {
+        assert!(outcomes.iter().any(|outcome| outcome.kind == kind));
+    }
+    for outcome in &outcomes {
+        assert!(matches!(outcome.kind, OutcomeKind::Deleted | OutcomeKind::Cancelled));
+        if let Some(path) = files.get(&outcome.node.index()) {
+            assert_eq!(path.exists(), outcome.kind == OutcomeKind::Cancelled, "{}", path.display());
+        }
+    }
+    assert!(selected_path.exists());
 }
 
 #[test]

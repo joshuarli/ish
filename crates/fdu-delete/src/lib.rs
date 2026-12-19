@@ -514,6 +514,12 @@ mod posix {
         ancestry: Arc<[quarantine::Ancestor]>,
     }
 
+    #[derive(Clone, Copy, Eq, PartialEq)]
+    enum SiblingWalk {
+        Sequential,
+        Split,
+    }
+
     struct Deletion<'a> {
         tree: &'a Tree,
         disposition: Option<&'a [Disposition]>,
@@ -769,7 +775,8 @@ mod posix {
                     }
                 }
                 let context = Arc::clone(&context);
-                scope.spawn(move |_| delete_directory(deletion, context, node, deletion.idle_tree));
+                let siblings = if deletion.idle_tree { SiblingWalk::Split } else { SiblingWalk::Sequential };
+                scope.spawn(move |_| delete_directory(deletion, context, node, siblings));
             } else {
                 batch.push(node);
                 if batch.len() >= DELETE_BATCH_SIZE {
@@ -846,7 +853,7 @@ mod posix {
         deletion: &Deletion<'_>,
         parent: Arc<DirContext>,
         node: NodeId,
-        fan_out: bool,
+        siblings: SiblingWalk,
     ) {
         if deletion.stopped() {
             return;
@@ -861,7 +868,7 @@ mod posix {
             }
         };
         let mut stack = vec![directory_walk_frame(deletion.tree, deletion.disposition, node, parent.node, directory_ancestry(deletion.tree, node))];
-        if fan_out {
+        if siblings == SiblingWalk::Split {
             let children = &stack[0].children;
             let first = children.partition_point(|&id| deletion.tree.record(id).expect("indexed child").entry_type != EntryType::Directory);
             let directories = &children[first..];
@@ -874,7 +881,7 @@ mod posix {
                 let walk = |nodes: &[NodeId]| {
                     for &child in nodes {
                         if deletion.stopped() { break; }
-                        delete_directory(deletion, Arc::clone(&context), child, false);
+                        delete_directory(deletion, Arc::clone(&context), child, SiblingWalk::Sequential);
                     }
                 };
                 let (left, right) = directories.split_at(directories.len() / 2);

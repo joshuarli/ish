@@ -63,7 +63,7 @@ with the median followed by the range.
 
 | Shape | Sweep 1 wall | Sweep 2 wall | Combined wall | Combined CPU | Rounds faster than rm |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Flat | 0.59× (0.46–1.17×) | 0.68× (0.59–0.92×) | 0.62× (0.46–1.17×) | 1.21× (1.00–1.43×) | 11 of 12 |
+| Flat | 0.59× (0.46–1.17×) | 0.68× (0.59–0.91×) | 0.62× (0.46–1.17×) | 1.21× (1.00–1.43×) | 11 of 12 |
 | Wide | 0.76× (0.31–2.03×) | 0.78× (0.73–1.07×) | 0.78× (0.31–2.03×) | 1.67× (1.33–1.77×) | 10 of 12 |
 
 The wall-time win uses two workers and costs more CPU than rm. CPU is
