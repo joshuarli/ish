@@ -81,8 +81,8 @@ excluded from the tables.
 Fast deletion now has its own walker. It matched or beat the previous fast
 engine on wall time in five of six cases and used less CPU in all six. It beat
 native rm on wall time in every case. The wall targets of 0.50× flat and 0.60×
-wide were missed on the synthetic trees, as was 1.00× CPU except on the
-100,000-entry flat tree and the Cargo target. The evidence points to an APFS
+wide were missed on the synthetic trees. Only the Cargo target met the CPU
+target of 1.00×; the 100,000-entry flat tree came close at 1.01×. The evidence points to an APFS
 limit, so tuning stopped here.
 
 Ratios to native rm are paired within each round, then reduced to a median.

@@ -489,6 +489,7 @@ mod posix {
     use fdu_posix::quarantine;
     use fdu_posix::identity::{DIRECTORY_FLAGS, MountIdentity, directory_state, identity, entry_type, retry_errno};
     use super::*;
+    use rayon::iter::{IntoParallelIterator, ParallelIterator};
     use rustc_hash::FxHashMap;
     use rustix::fs::{self, AtFlags, Mode, Stat};
     use rustix::io::Errno;
@@ -622,9 +623,9 @@ mod posix {
         if idle_tree {
             let walk = super::idle::Walk(deletion);
             pool.install(|| {
-                for (parent, selected) in groups {
+                groups.into_par_iter().for_each(|(parent, selected)| {
                     walk.delete(&root_context, NodeId::from_index(parent).expect("indexed parent"), selected);
-                }
+                });
             });
         } else {
             pool.scope(|scope| {

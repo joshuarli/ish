@@ -4,33 +4,79 @@
 use fdu_core::{EntryType, FileIdentity, ModifiedTime, NodeId, NodeStatus, Tree};
 use fdu_delete::{create_browser_plan, execute, DeleteEvent, OutcomeKind};
 use std::fs;
-use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{atomic::AtomicBool, mpsc, Arc};
+use std::sync::atomic::AtomicBool;
+use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
 fn cpu(who: i32) -> (f64, f64) {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
-    // SAFETY: getrusage fills the live, correctly sized output structure.
-    let usage = unsafe { assert_eq!(libc::getrusage(who, usage.as_mut_ptr()), 0); usage.assume_init() };
+    // SAFETY: the pointer refers to a live, correctly sized output structure.
+    let status = unsafe { libc::getrusage(who, usage.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    // SAFETY: all-zero bytes are a valid rusage, and a successful getrusage filled it.
+    let usage = unsafe { usage.assume_init() };
     let ms = |t: libc::timeval| t.tv_sec as f64 * 1000.0 + t.tv_usec as f64 / 1000.0;
     (ms(usage.ru_utime), ms(usage.ru_stime))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Arm { Rm, Fast }
+
+enum Shape { Flat, Wide, Deep, Mixed, Copy(PathBuf) }
+
+impl Shape {
+    fn parse(value: &str) -> Self {
+        match value {
+            "flat" => Self::Flat,
+            "wide" => Self::Wide,
+            "deep" => Self::Deep,
+            "mixed" => Self::Mixed,
+            other => Self::Copy(other.strip_prefix("copy:").unwrap_or_else(|| panic!("unknown shape {other}")).into()),
+        }
+    }
+}
+
+impl Arm {
+    fn parse(value: &str) -> Self {
+        match value {
+            "rm" => Self::Rm,
+            "fast" => Self::Fast,
+            other => panic!("unknown arm {other}"),
+        }
+    }
+}
+
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            eprintln!("cannot remove {}: {error}", self.0.display());
+        }
+    }
 }
 
 fn files(parent: &Path, count: usize) {
     for index in 0..count { fs::write(parent.join(format!("f{index:07}")), b"0123456789abcdef").unwrap(); }
 }
 
-fn fixture(root: &Path, shape: &str, entries: usize) {
+fn fixture(root: &Path, shape: &Shape, entries: usize) {
+    if let Shape::Copy(source) = shape {
+        assert!(std::process::Command::new("/bin/cp").arg("-R").arg(source).arg(root).status().unwrap().success());
+        return;
+    }
     fs::create_dir(root).unwrap();
     let directories: Vec<(PathBuf, usize)> = match shape {
-        "flat" => vec![(root.join("d"), entries)],
-        "wide" => { let d = entries.isqrt(); (0..d).map(|i| (root.join(format!("d{i:05}")), entries / d)).collect() }
-        "deep" => (0..entries / 1000).flat_map(|chain| {
+        Shape::Flat => vec![(root.join("d"), entries)],
+        Shape::Wide => { let d = entries.isqrt(); (0..d).map(|i| (root.join(format!("d{i:05}")), entries / d)).collect() }
+        Shape::Deep => (0..entries / 1000).flat_map(|chain| {
             let mut path = root.join(format!("c{chain:04}"));
             (0..100).map(move |level| { path = path.join(format!("l{level}")); (path.clone(), 9) }).collect::<Vec<_>>()
         }).collect(),
-        "mixed" => {
+        Shape::Mixed => {
             let mut left = entries; let mut index = 0usize; let mut all = Vec::new();
             while left > 0 {
                 let size = match index % 20 { 0 => 2000, 1..=4 => 150, 5..=10 => 20, _ => 2 }.min(left);
@@ -38,7 +84,7 @@ fn fixture(root: &Path, shape: &str, entries: usize) {
             }
             all
         }
-        other => panic!("unknown shape {other}"),
+        Shape::Copy(_) => unreachable!("copied above"),
     };
     for (path, _) in &directories { fs::create_dir_all(path).unwrap(); }
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -71,30 +117,31 @@ fn index(root: &Path) -> (Tree, NodeId) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (shape, entries, rounds, arms) = (&args[0], args[1].parse().unwrap(), args[2].parse::<usize>().unwrap(), &args[3..]);
-    let scratch = std::env::current_dir().unwrap().join(".work/tmp").join(format!("fast-bench-{}", std::process::id()));
-    fs::create_dir_all(&scratch).unwrap();
+    let [shape_name, entries, rounds, arms @ ..] = args.as_slice() else { panic!("usage: fast_bench SHAPE ENTRIES ROUNDS ARM...") };
+    let shape = Shape::parse(shape_name);
+    let entries: usize = entries.parse().expect("ENTRIES is a number");
+    let rounds: usize = rounds.parse().expect("ROUNDS is a number");
+    let arms: Vec<(&String, Arm)> = arms.iter().map(|name| (name, Arm::parse(name))).collect();
+    let scratch = Scratch(std::env::current_dir().unwrap().join(".work/tmp").join(format!("fast-bench-{}", std::process::id())));
+    fs::create_dir_all(&scratch.0).unwrap();
     println!("shape,entries,round,arm,wall_ms,user_ms,system_ms");
     for round in 0..rounds {
         for position in 0..arms.len() {
             let shift = if round % 2 == 0 { position } else { arms.len() - 1 - position };
-            let arm = &arms[(shift + round / 2) % arms.len()];
-            let browser = scratch.join("browser");
+            let (arm_name, arm) = arms[(shift + round / 2) % arms.len()];
+            let browser = scratch.0.join("browser");
             fs::create_dir(&browser).unwrap();
             let selected_path = browser.join("selected");
-            if let Some(source) = shape.strip_prefix("copy:") {
-                assert!(std::process::Command::new("/bin/cp").arg("-R").arg(source).arg(&selected_path).status().unwrap().success());
-            } else { fixture(&selected_path, shape, entries); }
+            fixture(&selected_path, &shape, entries);
             let (tree, node) = index(&browser);
             // SAFETY: sync has no arguments or preconditions.
             unsafe { libc::sync() };
-            let (wall, before, after) = if arm == "rm" {
+            let (wall, before, after) = if arm == Arm::Rm {
                 let before = cpu(libc::RUSAGE_CHILDREN);
                 let start = Instant::now();
                 assert!(std::process::Command::new("/bin/rm").arg("-rf").arg(&selected_path).status().unwrap().success());
                 (start.elapsed(), before, cpu(libc::RUSAGE_CHILDREN))
             } else {
-                assert_eq!(arm, "fast", "unknown arm");
                 let total = tree.len() - 1;
                 let plan = create_browser_plan(Arc::new(tree), &[node]).unwrap().for_idle_tree();
                 let fd = fs::File::open(&browser).unwrap().into();
@@ -112,8 +159,7 @@ fn main() {
             };
             assert!(!selected_path.exists());
             fs::remove_dir(&browser).unwrap();
-            println!("{shape},{entries},{},{arm},{:.3},{:.3},{:.3}", round + 1, wall.as_secs_f64() * 1000.0, after.0 - before.0, after.1 - before.1);
+            println!("{shape_name},{entries},{},{arm_name},{:.3},{:.3},{:.3}", round + 1, wall.as_secs_f64() * 1000.0, after.0 - before.0, after.1 - before.1);
         }
     }
-    fs::remove_dir(&scratch).unwrap();
 }
