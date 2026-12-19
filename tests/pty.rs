@@ -376,9 +376,7 @@ impl PtyShell {
         let mut buf = std::mem::take(&mut *self.pending_output.borrow_mut());
         let mut terminal = self.terminal.borrow_mut();
         let deadline = terminal.deadline(std::time::Duration::from_millis(timeout_ms));
-        terminal.drain(deadline).expect("drain shell output");
-        let output_length = terminal.raw_output().len();
-        if output_length != self.output_offset.get() || terminal
+        if terminal.raw_output().len() != self.output_offset.get() || terminal
                 .wait_for_output(deadline)
                 .expect("wait for shell output") {
             let _ = terminal
@@ -5457,7 +5455,7 @@ fn osc133_cancelled_input_has_no_execution_marker() {
     sh.ctrl_c();
     let _ = sh.read_timeout(500);
     sh.type_str("echo after\r");
-    let _ = sh.wait_for("after", 3000);
+    let _ = sh.wait_for("\x1b]133;D;0\x07", 3000);
     let raw = sh.raw_output_bytes();
     let d130 = osc133_positions(&raw, b"\x1b]133;D;130\x07");
     assert!(!d130.is_empty(), "cancelled input should close prompt with D;130: {:?}", String::from_utf8_lossy(&raw));
