@@ -618,26 +618,39 @@ mod posix {
         }
 
         fn record(&self, node: NodeId, kind: OutcomeKind, message: Option<String>) {
-            if self.recorded[node.index()].swap(true, Ordering::Relaxed) {
-                return;
-            }
-            let completed = self.completed.fetch_add(1, Ordering::Relaxed) + 1;
-            let batch = {
-                let mut outcomes = self.outcomes.lock().expect("outcomes are not poisoned");
-                outcomes.push(DeleteOutcome { node, kind, message });
-                (outcomes.len() >= OUTCOME_BATCH_SIZE)
-                    .then(|| std::mem::replace(&mut *outcomes, Vec::with_capacity(OUTCOME_BATCH_SIZE)))
-            };
-            if let Some(batch) = batch {
-                if self.sender.send(DeleteEvent::Outcomes(batch)).is_err() {
-                    self.receiver_gone.store(true, Ordering::Relaxed);
-                }
-            }
-            self.report_progress(completed, node);
+            self.record_many(std::iter::once(DeleteOutcome { node, kind, message }));
         }
 
-        
-        
+        fn record_many(&self, pending: impl Iterator<Item = DeleteOutcome>) {
+            let mut remaining = pending.peekable();
+            while remaining.peek().is_some() {
+                let mut count = 0;
+                let mut current = None;
+                let batch = {
+                    let mut outcomes = self.outcomes.lock().expect("outcomes are not poisoned");
+                    while outcomes.len() < OUTCOME_BATCH_SIZE {
+                        let Some(outcome) = remaining.next() else { break };
+                        let node = outcome.node;
+                        if !self.recorded[node.index()].swap(true, Ordering::Relaxed) {
+                            current = Some(node);
+                            count += 1;
+                            outcomes.push(outcome);
+                        }
+                    }
+                    (outcomes.len() == OUTCOME_BATCH_SIZE)
+                        .then(|| std::mem::replace(&mut *outcomes, Vec::with_capacity(OUTCOME_BATCH_SIZE)))
+                };
+                let Some(current) = current else { continue };
+                let completed = self.completed.fetch_add(count, Ordering::Relaxed) + count;
+                if let Some(batch) = batch {
+                    if self.sender.send(DeleteEvent::Outcomes(batch)).is_err() {
+                        self.receiver_gone.store(true, Ordering::Relaxed);
+                    }
+                }
+                self.report_progress(completed, current);
+            }
+        }
+
         fn report_progress(&self, completed: usize, current: NodeId) {
             let now = u64::try_from(self.started.elapsed().as_nanos()).unwrap_or(u64::MAX);
             let interval = u64::try_from(PROGRESS_INTERVAL.as_nanos()).unwrap_or(u64::MAX);
@@ -934,15 +947,15 @@ mod posix {
             Ok(())
         });
         let mut results = results.into_iter();
-        for node in nodes {
+        deletion.record_many(nodes.into_iter().map(|node| {
             let result = results.next().unwrap_or_else(|| Err(quarantine::RemovalError { removed: false, error: io::Error::other("batch deletion result missing") }));
-            if matches!(&result, Err(error) if error.error.kind() == io::ErrorKind::Interrupted) {
-                deletion.record(node, OutcomeKind::Cancelled, None);
+            let (kind, message) = if matches!(&result, Err(error) if error.error.kind() == io::ErrorKind::Interrupted) {
+                (OutcomeKind::Cancelled, None)
             } else {
-                let (kind, message) = removal_outcome(result);
-                deletion.record(node, kind, message);
-            }
-        }
+                removal_outcome(result)
+            };
+            DeleteOutcome { node, kind, message }
+        }));
     }
 
     fn directory_ancestry(tree: &Tree, node: NodeId) -> Arc<[quarantine::Ancestor]> {
