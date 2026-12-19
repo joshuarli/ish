@@ -49,7 +49,7 @@ impl RootLock {
 
 impl Drop for RootLock {
     fn drop(&mut self) {
-        self.release().expect("live root must release its acquired lock");
+        let _ = self.release();
     }
 }
 
@@ -384,33 +384,12 @@ fn abandon_fresh_session(root: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
     Ok(())
 }
 
-#[derive(Debug)]
-struct RestrictiveUmask(String);
-
-impl std::fmt::Display for RestrictiveUmask {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for RestrictiveUmask {}
-
 #[cfg(any(target_os = "macos", test))]
 fn restrictive_umask() -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, RestrictiveUmask(
-        "macOS filesystem staging does not support a restrictive umask that removes owner read or search permission".to_owned(),
-    ))
-}
-
-/// Only unsupported filesystem operations permit a non-journaled fallback.
-pub fn allows_direct_fallback(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::Unsupported && !error.get_ref().is_some_and(|cause| cause.is::<RestrictiveUmask>())
+    io::Error::new(io::ErrorKind::PermissionDenied, "macOS filesystem staging does not support a restrictive umask that removes owner read or search permission")
 }
 
 fn start_failure(error: io::Error) -> io::Error {
-    if error.get_ref().is_some_and(|cause| cause.is::<RestrictiveUmask>()) {
-        return error;
-    }
     let hint = if error.kind() == io::ErrorKind::Unsupported {
         "this filesystem does not support the operations ish staging requires; try a filesystem that does (for example APFS) or /bin/cp for copies"
     } else {
@@ -603,17 +582,17 @@ impl Session {
     /// Lock the root and require a fresh scan if interrupted work was recovered.
     ///
     /// # Errors
-    /// Fails on a conflicting lock, a restrictive macOS umask, filesystem
-    /// errors, ambiguous journals or a recovery that invalidated the scan.
+    /// Fails on a conflicting lock, filesystem errors, ambiguous journals or a
+    /// recovery that invalidated the scan.
     pub fn lock_clean_root(root: BorrowedFd<'_>) -> io::Result<RootLock> {
-        #[cfg(target_os = "macos")]
-        check_creation_mask()?;
         let mut root = lock(root)?;
         if recover(&mut root)? { return Err(io::Error::other("interrupted deletion recovered; rescan before deleting")); }
         Ok(root)
     }
 
     pub fn start(root: BorrowedFd<'_>) -> io::Result<Self> {
+        #[cfg(target_os = "macos")]
+        check_creation_mask()?;
         let root = Self::lock_clean_root(root)?;
         let mount = identity::mount_identity(root.as_fd())?;
         let name = create_session_directory(root.as_fd(), random_bytes)?;
@@ -638,14 +617,7 @@ impl Session {
             Ok(directory) => directory,
             Err(error) => return Err(match abandon_fresh_session(root.as_fd(), &name) {
                 Ok(()) => start_failure(error),
-                Err(cleanup) => {
-                    let message = format!("{error}; retained at scan root/{name:?}; empty staging directory could not be removed; inspect it and remove it yourself before retrying: {cleanup}");
-                    if error.get_ref().is_some_and(|cause| cause.is::<RestrictiveUmask>()) {
-                        io::Error::new(error.kind(), RestrictiveUmask(message))
-                    } else {
-                        io::Error::new(error.kind(), message)
-                    }
-                }
+                Err(cleanup) => io::Error::new(error.kind(), format!("{error}; retained at scan root/{name:?}; empty staging directory could not be removed; inspect it and remove it yourself before retrying: {cleanup}")),
             }),
         };
         Ok(Self { owner: rustix::process::getpid(), root, directory, name, mount, next: AtomicU64::new(0), recovery_required: AtomicBool::new(false) })
@@ -657,9 +629,7 @@ impl Session {
     }
 
     pub fn check_recovery(root: BorrowedFd<'_>) -> io::Result<()> {
-        let mut root = lock(root)?;
-        if recover(&mut root)? { return Err(io::Error::other("interrupted deletion recovered; rescan before deleting")); }
-        Ok(())
+        Self::lock_clean_root(root).map(drop)
     }
 
     pub fn directory(&self) -> BorrowedFd<'_> { self.directory.as_fd() }
@@ -760,7 +730,7 @@ impl Session {
         match result {
             Ok(result) => Ok(result),
             Err(error) => {
-                let error = if error.raw_os_error() == Some(Errno::NOTEMPTY.raw_os_error()) { io::Error::new(error.kind(), format!("directory gained unindexed children: {error}")) } else { error };
+                let error = if error.raw_os_error() == Some(Errno::NOTEMPTY.raw_os_error()) { io::Error::new(error.kind(), format!("directory still contains kept or unindexed entries: {error}")) } else { error };
                 let error = if captured && !removed {
                     match intent.parent(self.root.as_fd(), &self.mount).and_then(|checked| {
                         self.restore(checked.as_fd(), &intent.name, &capture, &record)?;
@@ -825,7 +795,7 @@ mod tests {
             fs::mkdirat(&root, c"stage", Mode::from_raw_mode(mode)).unwrap();
             let before = identity::stat_at(root.as_fd(), OsStr::new("stage")).unwrap();
             let error = open_created_directory(root.as_fd(), OsStr::new("stage")).unwrap_err();
-            assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
             let after = identity::stat_at(root.as_fd(), OsStr::new("stage")).unwrap();
             assert_eq!(identity::entry_identity(&before).unwrap(), identity::entry_identity(&after).unwrap());
             assert_eq!(after.st_mode, before.st_mode);
@@ -923,7 +893,8 @@ mod tests {
     #[test]
     fn start_failure_distinguishes_unsupported_filesystems() {
         let mask = start_failure(restrictive_umask());
-        assert!(!allows_direct_fallback(&mask));
+        assert_eq!(mask.kind(), io::ErrorKind::PermissionDenied);
+        assert!(mask.to_string().contains("restrictive umask"), "{mask}");
         let unsupported = start_failure(io::Error::new(io::ErrorKind::Unsupported, "Operation not supported (os error 45)"));
         assert_eq!(unsupported.kind(), io::ErrorKind::Unsupported);
         assert!(unsupported.to_string().contains("staging session initialization failed: Operation not supported (os error 45)"), "{unsupported}");

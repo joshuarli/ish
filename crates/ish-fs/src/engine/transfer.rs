@@ -156,7 +156,7 @@ pub(super) fn whole(invocation: &Invocation<'_>, source: Root, destination: &Roo
     let stage_result = invocation.fault("staging_init").and_then(|()| new_stage(invocation, destination, observed));
     let mut stage = match stage_result {
         Ok(stage) => stage,
-        Err(error) if fallback_eligible && error.kind() == io::ErrorKind::Unsupported && !error.to_string().contains("restrictive umask") => {
+        Err(error) if fallback_eligible && error.kind() == io::ErrorKind::Unsupported => {
             invocation.staging_unsupported.lock().unwrap().insert(device);
             return direct_fallback(invocation, source, destination, Some(&error));
         },

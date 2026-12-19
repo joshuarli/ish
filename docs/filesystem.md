@@ -9,7 +9,8 @@ system utility.
 
 On macOS, operations that create private staging or deletion quarantine
 require an inherited umask that preserves owner read and search permission.
-Mask bits `0500` must be clear. A mask such as `0777` is unsupported.
+Mask bits `0500` must be clear. A mask such as `0777` is unsupported. Fast
+`fdu` deletion creates neither directory, so it works under any umask.
 Rejected staging initialization does not capture sources or publish destinations.
 A mask that removes only owner write permission remains supported.
 ish normalizes permissions through an opened descriptor. Linux retains
@@ -424,7 +425,8 @@ for deletion. A directory with new children stays in place.
 
 The final observation and unlink are separate system calls. Another
 writer can replace a name or move an open directory between operations.
-There is no private capture or recovery journal for fast deletion.
+There is no private capture or recovery journal for fast deletion, so a
+restrictive umask does not prevent it.
 Esc requests cancellation. In-flight removals can finish and completed
 removals stay deleted. The worker syncs each group of file removals
 before reporting outcomes and reports sync failures separately.

@@ -34,7 +34,7 @@ enum Protection {
 
 impl Protection {
     fn allows_fallback(self, error: &io::Error) -> bool {
-        self == Self::PreferJournal && fdu_posix::quarantine::allows_direct_fallback(error)
+        self == Self::PreferJournal && error.kind() == io::ErrorKind::Unsupported
     }
 }
 
@@ -524,7 +524,7 @@ mod posix {
         tree: &'a Tree,
         disposition: Option<&'a [Disposition]>,
         quarantine: Option<&'a quarantine::Session>,
-        idle_tree: bool,
+        protection: Protection,
         root_mount: MountIdentity,
         cancelled: &'a AtomicBool,
         sender: &'a SyncSender<DeleteEvent>,
@@ -578,7 +578,7 @@ mod posix {
             tree,
             disposition: plan.disposition.as_deref(),
             quarantine: quarantine.as_ref(),
-            idle_tree: plan.protection == Protection::IdleTree,
+            protection: plan.protection,
             root_mount,
             cancelled: &cancelled,
             sender: &sender,
@@ -775,7 +775,7 @@ mod posix {
                     }
                 }
                 let context = Arc::clone(&context);
-                let siblings = if deletion.idle_tree { SiblingWalk::Split } else { SiblingWalk::Sequential };
+                let siblings = if deletion.protection == Protection::IdleTree { SiblingWalk::Split } else { SiblingWalk::Sequential };
                 scope.spawn(move |_| delete_directory(deletion, context, node, siblings));
             } else {
                 batch.push(node);
@@ -1011,7 +1011,7 @@ mod posix {
         ancestry: &Arc<[quarantine::Ancestor]>,
         batch: &mut Vec<NodeId>,
     ) {
-        if deletion.idle_tree {
+        if deletion.protection == Protection::IdleTree {
             if batch.len() == DELETE_BATCH_SIZE {
                 let (left, right) = batch.split_at(DELETE_BATCH_SIZE / 2);
                 rayon::join(|| delete_idle_files(deletion, parent_fd, left), || delete_idle_files(deletion, parent_fd, right));
@@ -1188,7 +1188,6 @@ mod posix {
         match identity(&latest) {
             Ok(found) if found == record.identity && entry_type(&latest) == record.entry_type => {
                 if record.entry_type == EntryType::RegularFile {
-                    #[allow(clippy::unnecessary_cast)]
                     if expected_size.is_some_and(|size| latest.st_size as u64 != size) {
                         return (
                             OutcomeKind::Changed,
@@ -1215,7 +1214,7 @@ mod posix {
                 return (OutcomeKind::AlreadyAbsent, None);
             }
             if error == Errno::NOTEMPTY {
-                return (OutcomeKind::Failed, Some(format!("directory gained unindexed children: {}", io::Error::from(error))));
+                return (OutcomeKind::Failed, Some(format!("directory still contains kept or unindexed entries: {}", io::Error::from(error))));
             }
             return (OutcomeKind::Failed, Some(io::Error::from(error).to_string()));
         }
@@ -1333,7 +1332,7 @@ mod posix {
             assert_eq!(direct_remove(root.as_fd(), b"empty", tree.record(empty).unwrap()).0, OutcomeKind::Deleted);
             let (kind, message) = direct_remove(root.as_fd(), b"full", tree.record(full).unwrap());
             assert_eq!(kind, OutcomeKind::Failed);
-            assert!(message.unwrap().contains("unindexed children"), "{kind:?}");
+            assert!(message.unwrap().contains("kept or unindexed entries"), "{kind:?}");
             assert!(path.join("full").is_dir() && path.join("full/unindexed").exists());
             std::fs::remove_dir_all(path).unwrap();
         }

@@ -288,7 +288,7 @@ fn restrictive_umask_rejects_retirement_without_changing_source() {
             let previous = rustix::process::umask(rustix::fs::Mode::from_raw_mode(mask));
             let error = Session::start(root.as_fd()).err().expect("restrictive mask must be rejected");
             rustix::process::umask(previous);
-            assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
             assert!(error.to_string().contains("restrictive umask"));
             assert_eq!(expected(&fixture.0.join("source")), source);
             assert_eq!(expected(&fixture.0.join("destination")), destination);

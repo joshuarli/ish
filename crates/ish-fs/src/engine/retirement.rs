@@ -17,7 +17,7 @@ pub(super) fn retire(invocation: &Invocation<'_>, receipt: DurableReceipt) -> Re
     let _span = super::Span::new(invocation, super::SpanKind::Retirement);
     let session = match Session::start(receipt.source_parent.as_fd()) {
         Ok(session) => session,
-        Err(error) if error.kind() == io::ErrorKind::Unsupported && !error.to_string().contains("restrictive umask") => {
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => {
             let detail = "source filesystem cannot support journaled retirement; interruption can leave the source";
             if !invocation.confirm_lossy(&receipt.source_path, detail) {
                 return Err(Failure { state: OperandState::DestinationPublishedSourceRetained, error: io::Error::other("lossy move declined") });

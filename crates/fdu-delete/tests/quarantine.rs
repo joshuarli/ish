@@ -248,6 +248,42 @@ fn idle_tree_respects_root_lock_and_preexisting_cancellation() {
 }
 
 #[test]
+fn restrictive_umask_permits_idle_deletion_without_weakening_the_journal() {
+    const CHILD: &str = "FDU_DELETE_UMASK_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "restrictive_umask_permits_idle_deletion_without_weakening_the_journal", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        return;
+    }
+    let scratch = Scratch::new("umask");
+    let root = &scratch.0;
+    let mut tree = new_tree(root);
+    let nodes = ["idle", "preferred", "guarded"].map(|name| {
+        fs::write(root.join(name), b"").unwrap();
+        append_to_root(&mut tree, name.as_bytes(), EntryType::RegularFile, identity(&root.join(name)))
+    });
+    let tree = Arc::new(tree);
+    let plan = |node| create_plan(Arc::clone(&tree), &[node]).unwrap();
+    rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o777));
+    let outcomes = execute_plan(root, plan(nodes[0]).for_idle_tree(), false).unwrap();
+    assert_eq!(outcomes[0].kind, OutcomeKind::Deleted);
+    for plan in [plan(nodes[1]), plan(nodes[2]).require_journal()] {
+        let result = execute_plan(root, plan, false);
+        if cfg!(target_os = "macos") {
+            assert!(result.unwrap_err().contains("restrictive umask"));
+        } else {
+            assert_eq!(result.unwrap()[0].kind, OutcomeKind::Deleted);
+        }
+    }
+    let expected: &[&str] = if cfg!(target_os = "macos") { &["guarded", "preferred"] } else { &[] };
+    assert_eq!(entries(root), expected);
+}
+
+#[test]
 fn idle_tree_recovers_existing_journal_and_requires_rescan() {
     let scratch = Scratch::new("idle-recover");
     let root = &scratch.0;
@@ -291,7 +327,7 @@ fn directory_with_unindexed_child_is_restored_with_its_contents() {
 
     let directory = outcomes.iter().find(|outcome| outcome.node == dir).unwrap();
     assert_eq!(directory.kind, OutcomeKind::Failed);
-    assert!(directory.message.as_deref().unwrap().contains("unindexed children"), "{directory:?}");
+    assert!(directory.message.as_deref().unwrap().contains("kept or unindexed entries"), "{directory:?}");
     assert_eq!(fs::read(root.join("dir/late")).unwrap(), b"late");
     assert_eq!(entries(root), ["dir"]);
 }

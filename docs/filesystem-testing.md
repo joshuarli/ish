@@ -293,7 +293,8 @@ unchanged selection requirements; all 178 PTY tests pass.
 The owner chose to keep filesystem operations in-process and reject macOS masks
 that remove owner read or search permission (`0500`). The earlier macOS
 restrictive-umask success expectations changed to require an `Unsupported`
-error, unchanged source and existing entries, and no destination publication.
+error (session startup now reports `PermissionDenied`, so it cannot be mistaken
+for an unsupported filesystem), unchanged source and existing entries, and no destination publication.
 Masks `0400`, `0100`, and `0777` are rejected; `0200` remains supported. On this
 macOS 27 host, the public read-only `getumask` preflight rejects before creating
 quarantine state. Actual-mode checks also reject inaccessible directories
