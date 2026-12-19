@@ -4,6 +4,6 @@ This is the single plan for this repository's current and future work. When camp
 
 ## Sequence
 
-1. [ISH-96: fdu deletion](../TODO.md#ish-96--p1--reduce-interactive-deletion-journal-write-amplification): replicate the baseline on Apple Silicon APFS while qualifying a guarded grouped-record prototype on Linux. Keep existing ISH-32 behavior until the new design is verified and any contract change is accepted.
+1. [ISH-96: fdu deletion](../TODO.md#ish-96--p1--reduce-interactive-deletion-journal-write-amplification): the [Apple Silicon comparison](fdu-apfs-handoff.md) missed native rm parity on both shapes under load. Investigate guarded capture and unlink costs. Repeat the matched comparison on a quiet host.
 
-Continue on physical Apple Silicon using the [APFS handoff](fdu-apfs-handoff.md). Do not promote before the native rm comparison and safety gates pass.
+Keep existing ISH-32 behavior until the new design is verified and any contract change is accepted. Do not promote before the native rm comparison and safety gates pass.

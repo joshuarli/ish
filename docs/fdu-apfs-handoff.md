@@ -8,6 +8,52 @@ fixtures without weakening confirmed identity, recovery, cancellation or
 exclusion behavior. Linux did not pass this gate. Do not call this done
 based on the improvement over old fdu.
 
+## Apple Silicon result, 2026-12-19
+
+The integrated build beat stock and lost to native rm in every round on
+both shapes. Keep the experiment unpromoted. The host was busy (load
+13.89 on 10 cores with a VM and runner active), so the [36 samples](../benches/fs/fdu-handoff/apfs-paired.csv)
+show paired behavior under load. Quiet-host latency qualification remains open.
+
+Each row reports six medians in ms, one per column. Wall starts at
+confirmation for fdu and process launch for rm. Full CPU covers the
+entire fdu session or rm invocation, rounded by `time -p`.
+
+| Shape | Arm | Wall | Scan inclusive | Scan | Worker | Apply | Full CPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Flat | Stock | 5656.22 | 5699.33 | 8.06 | 5655.67 | 0.200 | 1590 |
+| Flat | Integrated | 2680.94 | 2731.40 | 8.76 | 2680.43 | 0.125 | 650 |
+| Flat | rm | 860.30 | 860.30 | — | — | — | 250 |
+| Wide | Stock | 2704.95 | 2726.43 | 6.00 | 2704.49 | 0.143 | 1485 |
+| Wide | Integrated | 1663.70 | 1684.91 | 6.21 | 1663.27 | 0.080 | 650 |
+| Wide | rm | 317.00 | 317.00 | — | — | — | 225 |
+
+Divide integrated by rm within each round, then take the median and
+range of those six ratios. Flat wall was 3.17× (2.26–5.99×) and CPU
+2.60× (2.43–2.83×). Wide wall was 5.41× (4.42–6.76×) and CPU 2.95×
+(2.75–3.00×). All six smoke arms and all 36 full arms passed.
+
+The worker accounted for over 99.9% of confirmation time in every
+integrated run. In a separate one-round run, `sample PID 1 1` on the
+flat candidate during deletion found 316 of 613 `delete_files_batch`
+samples in capture rename and 201 in unlink. Receipt publication took
+80 samples, including 67 in `fcntl`. These are sampled stacks from one
+interval. The next design needs to address per-file capture and unlink
+while preserving the identity and recovery guarantees below.
+
+Reproduce with the commands below at `b21abb8f2f7e` and the listed stock
+commit. Both Mach-O arm64 builds used the pinned nightly and fresh
+release targets. Fixtures were freshly written with warm filesystem
+caches and no cache flush. The physical MacBookPro18,2 had an M1 Max,
+64 GiB RAM, macOS 27.2.1 (26B131), Xcode 27.2 (27B52), and an internal
+APFS SSD (disk3s1 Data, encrypted at rest, FileVault off, 994.7 GB,
+32.1 GB free before builds, zero snapshots).
+
+| Binary version | SHA-256 |
+| --- | --- |
+| `ish 0.0.0 (0053a2e58af8)` | `adbc1dec1bb7d835f39fed49251b167bbdf36c0a0c51903ecb618f1c57ba0e2c` |
+| `ish 0.0.0 (b21abb8f2f7e)` | `9d59d0bbbb2511a0c4323a8b706d4b648004a559e50aff29641008d408caaa14` |
+
 ## Select the exact inputs
 
 | Input | Immutable selector |
