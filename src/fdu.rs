@@ -144,7 +144,6 @@ pub fn run(
         return FduOutcome::Completed { status: 2, unconsumed: pending_input };
     }
     if is_interactive {
-        let access = access.unwrap_or(if cfg!(target_os = "macos") { Access::FastDelete } else { Access::PreferJournal });
         crate::fdu_browser::run(resolved_path, access, apparent, exclusions, pending_input, ls_colors)
     } else {
         let summary_res = run_summary(&resolved_path, apparent, exclusions);
@@ -172,9 +171,7 @@ fn print_help() -> io::Result<()> {
     writeln!(stdout, "      --interactive        require terminal input and output to open the browser")?;
     writeln!(stdout, "      --read-only          disable permanent deletion in the browser")?;
     writeln!(stdout, "      --guarded-delete     require journaled capture before removal")?;
-    if cfg!(target_os = "macos") {
-        writeln!(stdout, "macOS defaults to fast deletion on idle trees. Concurrent replacements may be deleted.")?;
-    }
+    writeln!(stdout, "macOS and Linux ext4 default to fast deletion for idle trees. Concurrent replacements may be deleted.")?;
     writeln!(stdout, "  -h, --help               display this help and exit")?;
     stdout.flush()
 }

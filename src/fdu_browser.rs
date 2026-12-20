@@ -1747,11 +1747,21 @@ fn size_for(record: &fdu_core::NodeRecord, mode: SizeMode) -> u64 {
     }
 }
 
-/// Run the terminal browser using the selected deletion policy.
+#[cfg(target_os = "macos")]
+fn default_access(_root: &RootAnchor) -> Access {
+    Access::FastDelete
+}
+
+#[cfg(target_os = "linux")]
+fn default_access(root: &RootAnchor) -> Access {
+    if root.is_ext4() { Access::FastDelete } else { Access::PreferJournal }
+}
+
+/// Run the terminal browser using the requested deletion policy, or the default for the root's filesystem.
 /// Fast deletion requires an idle tree because checks and unlinks are separate.
 pub fn run(
     path: std::path::PathBuf,
-    access: Access,
+    access: Option<Access>,
     apparent: bool,
     exclusions: ScanExclusions,
     pending_input: Vec<u8>,
@@ -1799,13 +1809,14 @@ fn wait_for_event<T>(receiver: &Receiver<T>, timeout: Duration) -> Result<T, Try
 
 fn run_session(
     path: std::path::PathBuf,
-    access: Access,
+    access: Option<Access>,
     apparent: bool,
     exclusions: ScanExclusions,
     ls_colors: Option<&std::ffi::OsStr>,
     terminal: &mut TerminalSession,
 ) -> Result<(Option<i32>, BrowserProfile, BrowserModel), Box<dyn std::error::Error>> {
     let root = open_root(&path)?;
+    let access = access.unwrap_or_else(|| default_access(&root));
     let mut model = BrowserModel::new(&root, access, apparent, fdu_tui::terminal_size()?, ls_colors)?;
     let profiling_enabled = std::env::var_os("FDU_PROFILE").is_some();
     let mut profile = BrowserProfile::new(profiling_enabled);

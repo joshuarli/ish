@@ -70,10 +70,35 @@ fn directory_with_excluded_contents_is_deleted_around_the_excluded_entry() -> io
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 #[test]
-#[cfg(target_os = "macos")]
+fn linux_default_stays_guarded_outside_ext4() -> io::Result<()> {
+    let root = std::path::PathBuf::from(format!("/dev/shm/ish-fdu-pty-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    let _temp = TempDir(root.clone());
+    fs::write(root.join("victim"), b"victim")?;
+    let mut session = Session::start("tmpfs-default-delete", &root, &[], 100, 24);
+    session.ready_by_name();
+    session.text("d");
+    session.wait_for("Marked 1 item");
+    session.key(Key::Tab);
+    session.key(Key::Ctrl('r'));
+    assert!(!session.wait_for("Permanently delete").shows("fast delete"));
+    session.key(Key::Enter);
+    session.wait_for("Deleted 1");
+    session.quit();
+    assert!(!root.join("victim").exists());
+    Ok(())
+}
+
+#[test]
 fn fast_delete_warns_and_preserves_exclusions_links_and_unindexed_files() -> io::Result<()> {
     let temp = TempDir::new()?;
+    #[cfg(target_os = "linux")]
+    if rustix::fs::statfs(&temp.0)?.f_type as u64 != 0xef53 {
+        eprintln!("skipped: the checkout is not on ext4");
+        return Ok(());
+    }
     let root = temp.0.join("root");
     let selected = root.join("selected");
     for name in ["one", "two", "keep"] {

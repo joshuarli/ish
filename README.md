@@ -108,7 +108,8 @@ Background jobs (`&`), control flow, subshells, brace groups, functions,
 | `copy-scrollback` | Copy session log text to the clipboard through OSC 52 |
 | `ish-dump` | Write the current layout dump |
 
-On macOS, **`fdu` uses fast deletion by default**. Use it on idle trees.
+On macOS and on Linux ext4, **`fdu` uses fast deletion by default**. Use it
+on idle trees. Other Linux filesystems default to guarded deletion.
 It checks each indexed name before removal, but a concurrent writer can
 replace a file between the check and removal and lose the replacement.
 Use `fdu --guarded-delete PATH` when other processes may be writing.

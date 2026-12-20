@@ -45,6 +45,12 @@ impl RootAnchor {
     pub fn modified_time(&self) -> ModifiedTime {
         self.modified_time
     }
+
+    /// Also true for ext2 and ext3, which share ext4's filesystem magic number.
+    #[cfg(target_os = "linux")]
+    pub fn is_ext4(&self) -> bool {
+        linux::is_ext4(self.as_fd())
+    }
 }
 
 pub fn open_root(path: &Path) -> io::Result<RootAnchor> {
