@@ -73,7 +73,12 @@ fn directory_with_excluded_contents_is_deleted_around_the_excluded_entry() -> io
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_default_stays_guarded_outside_ext4() -> io::Result<()> {
-    let root = std::path::PathBuf::from(format!("/dev/shm/ish-fdu-pty-{}", std::process::id()));
+    let shared_memory = std::path::Path::new("/dev/shm");
+    if !rustix::fs::statfs(shared_memory).is_ok_and(|filesystem| filesystem.f_type as u64 == 0x0102_1994) {
+        eprintln!("skipped: /dev/shm is not a tmpfs");
+        return Ok(());
+    }
+    let root = shared_memory.join(format!("ish-fdu-pty-{}", std::process::id()));
     fs::create_dir(&root)?;
     let _temp = TempDir(root.clone());
     fs::write(root.join("victim"), b"victim")?;
