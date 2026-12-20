@@ -159,7 +159,7 @@ const LIST_HIDDEN_HELP: &str =
 const CLEAR_SCREEN_HELP: &str =
     "Usage: {name}\nClear the screen.";
 const FDU_HELP: &str =
-    "Usage: {name} [--apparent] [-x PATH | --exclude PATH]... [--summary | --interactive] [--read-only | --guarded-delete] [PATH]\nBrowse disk usage in a terminal or write a summary of directory sizes. macOS defaults to fast deletion for idle trees. Concurrent replacements may be deleted.";
+    "Usage: {name} [--apparent] [-x PATH | --exclude PATH]... [--summary | --interactive] [--read-only | --guarded-delete] [PATH]\nBrowse disk usage in a terminal or write a summary of directory sizes. macOS and Linux ext4 default to fast deletion for idle trees. Concurrent replacements may be deleted.";
 const RMRF_HELP: &str =
     "Usage: {name} [--] PATH...\nPermanently remove each PATH, including directory trees. Missing paths are ignored.";
 const LOCATE_HELP: &str =

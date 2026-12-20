@@ -142,8 +142,8 @@ identity/kind values; `ish-fs` adds observations and transfer-version checks.
 synchronized intent before capture, synchronized captures before unlink,
 and independent actual-removal versus synchronization outcomes.
 
-The macOS browser selects checked unlink for idle trees unless the user
-requests guarded deletion or read-only browsing. The direct path shares
+On macOS and Linux ext4 the browser selects checked unlink for idle trees
+unless the user requests guarded deletion or read-only browsing. The direct path shares
 the root lock, recovery check and outcome reporting with guarded deletion
 but has its own walker in `crates/fdu-delete/src/idle.rs`. Two workers
 remove children in inode order and split work by indexed entry count.

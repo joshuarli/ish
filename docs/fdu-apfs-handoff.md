@@ -1,6 +1,6 @@
 # Continue fdu deletion qualification on native Apple Silicon
 
-Fast deletion is the default in the macOS browser. The
+Fast deletion is the default in the browser on macOS and Linux ext4. The
 [owner decision](rfc/ISH-32-capture-and-retire.md#decision) accepts
 checked unlink on idle trees. A replacement after the last check can
 be deleted. Use `--guarded-delete` for the journaled protocol.
@@ -168,8 +168,9 @@ coreutils 9.11 `rm -rf` over six rounds, or four at 200,000 entries.
 Fast deletion beat `rm` in every paired round. Unlike APFS, ext4 keeps scaling
 past two workers, at a higher CPU cost; the engine still uses two on both
 systems. The [raw samples](../benches/fs/fdu-handoff/linux-native.csv) also
-cover one and eight workers. The Linux browser keeps guarded deletion until the
-owner changes the default.
+cover one and eight workers. On this evidence the owner made fast deletion the
+Linux browser default on ext4 on 2026-12-19. Other filesystems stay guarded
+because none has been measured natively.
 
 ## Original guarded qualification
 

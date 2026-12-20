@@ -409,9 +409,11 @@ Sync uses a separate path-based engine. It does not share the `cp`/`mv` descript
 
 ## Interactive fdu deletion
 
-The macOS browser defaults to fast deletion. Use it only when the tree
-is idle. The confirmation warns that a concurrent replacement may be
-deleted. On Linux the browser still prefers journaled capture.
+The browser defaults to fast deletion on macOS and on Linux ext4. Use it
+only when the tree is idle. The confirmation warns that a concurrent
+replacement may be deleted. The browser reads the filesystem type from the
+opened scan root. ext2 and ext3 report the same type as ext4, so they also
+use fast deletion. Other Linux filesystems prefer journaled capture.
 `--guarded-delete` requires capture and refuses an unsupported journal.
 `--read-only` disables deletion and cannot be combined with that option.
 
@@ -431,7 +433,7 @@ Esc requests cancellation. In-flight removals can finish and completed
 removals stay deleted. On macOS the worker syncs each group of removals
 before reporting outcomes and reports sync failures separately. On Linux
 the fast engine does not sync, like `rm`, so a system crash can bring
-back reported removals. The Linux browser does not offer it yet.
+back reported removals.
 After an interruption, rescan to see what remains.
 
 ## Recovery limits
