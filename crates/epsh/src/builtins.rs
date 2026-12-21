@@ -231,8 +231,20 @@ impl Shell {
     }
 
     fn builtin_cd(&mut self, args: &[String]) -> ExitStatus {
-        let dir = if args.len() > 1 {
-            args[1].clone()
+        let mut operands = &args[1..];
+        while let Some(first) = operands.first() {
+            match first.as_str() {
+                "-L" | "-P" => operands = &operands[1..],
+                "--" => {
+                    operands = &operands[1..];
+                    break;
+                }
+                _ => break,
+            }
+        }
+
+        let dir = if let Some(operand) = operands.first() {
+            operand.clone()
         } else {
             match self.vars.get_shell("HOME") {
                 Some(h) => h,
