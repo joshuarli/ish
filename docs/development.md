@@ -41,7 +41,10 @@ Use a named crate, test target, or test filter during iteration. See
 `make release` builds the release binary. Linux targets produce static musl
 binaries, and `make verify-release` checks their ELF linking. `TARGET` selects
 the target triple. These commands use build-std and require the pinned
-toolchain's rust-src component.
+toolchain's rust-src component. `NAME=epsh` builds and verifies the standalone `epsh`
+POSIX shell instead of `ish`; each Linux release also ships it as
+`epsh-<target>-static.tar.xz`, so embedders that need `sh -c COMMAND NAME ARG...`
+(for example `ulimit` wrappers) take it from the release rather than building it.
 
 Releases include a `SHA256SUMS` asset alongside the archives. Verify an archive
 after downloading it:

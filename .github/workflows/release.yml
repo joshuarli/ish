@@ -134,11 +134,16 @@ jobs:
               make verify-release TARGET=${{ matrix.target }}
               make test-release TARGET=${{ matrix.target }}
               cp target/${{ matrix.target }}/dist/ish ish-${{ matrix.target }}-static
+              make release NAME=epsh TARGET=${{ matrix.target }}
+              make verify-release NAME=epsh TARGET=${{ matrix.target }}
+              cp target/${{ matrix.target }}/dist/epsh epsh-${{ matrix.target }}-static
             '
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: ish-${{ matrix.target }}
-          path: ish-*
+          path: |
+            ish-*
+            epsh-*
 
   release:
     name: Create pre-release
@@ -207,8 +212,8 @@ jobs:
               exit 1
             fi
           done
-          if [[ "$X86_64_COUNT" -ne 1 || "$AARCH64_COUNT" -ne 1 ]]; then
-            printf 'Expected one x86_64 and one aarch64 Linux ELF artifact, found x86_64=%s aarch64=%s\n' "$X86_64_COUNT" "$AARCH64_COUNT" >&2
+          if [[ "$X86_64_COUNT" -ne 2 || "$AARCH64_COUNT" -ne 2 ]]; then
+            printf 'Expected ish and epsh for each Linux architecture, found x86_64=%s aarch64=%s\n' "$X86_64_COUNT" "$AARCH64_COUNT" >&2
             exit 1
           fi
 
@@ -222,8 +227,8 @@ jobs:
             exit 1
           fi
           expected_mac='ish-aarch64-apple-darwin'
-          expected_arm='ish-aarch64-unknown-linux-musl-static'
-          expected_x86='ish-x86_64-unknown-linux-musl-static'
+          expected_arm=$'epsh-aarch64-unknown-linux-musl-static\nish-aarch64-unknown-linux-musl-static'
+          expected_x86=$'epsh-x86_64-unknown-linux-musl-static\nish-x86_64-unknown-linux-musl-static'
           for spec in \
             "$expected_mac:ish-aarch64-apple-darwin" \
             "$expected_arm:ish-aarch64-unknown-linux-musl" \
@@ -241,7 +246,9 @@ jobs:
           for file in \
             dist/ish-aarch64-apple-darwin/ish-aarch64-apple-darwin \
             dist/ish-aarch64-unknown-linux-musl/ish-aarch64-unknown-linux-musl-static \
-            dist/ish-x86_64-unknown-linux-musl/ish-x86_64-unknown-linux-musl-static; do
+            dist/ish-aarch64-unknown-linux-musl/epsh-aarch64-unknown-linux-musl-static \
+            dist/ish-x86_64-unknown-linux-musl/ish-x86_64-unknown-linux-musl-static \
+            dist/ish-x86_64-unknown-linux-musl/epsh-x86_64-unknown-linux-musl-static; do
             tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=0755 -cJf "dist/archives/$(basename "$file").tar.xz" -C "$(dirname "$file")" "$(basename "$file")"
           done
           cd dist/archives
