@@ -19,7 +19,7 @@ workflows:
         - 'actions/upload-artifact@v7.0.2'
         - 'docker/build-push-action@v7.4.0'
         - 'docker/setup-buildx-action@v4.4.1'
-        - 'laputa-systems/buildlib@release-7e4ac4b5bb2befca002e2af178f3319c637d27a1'
+        - 'laputa-systems/buildlib@v0.16.1'
         - 'swatinem/rust-cache@v2.9.3'
 dependencies:
     'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9':
@@ -62,11 +62,6 @@ dependencies:
         commit: 'sha1-f87e5991a6d7451dcb8d9637bfbc97413f497069'
         owner_id: 5429470
         repo_id: 288485773
-    'laputa-systems/buildlib@release-7e4ac4b5bb2befca002e2af178f3319c637d27a1':
-        ref: 'release-7e4ac4b5bb2befca002e2af178f3319c637d27a1'
-        commit: 'sha1-7e4ac4b5bb2befca002e2af178f3319c637d27a1'
-        owner_id: 283495689
-        repo_id: 1455604523
     'laputa-systems/buildlib@v0.16.1':
         ref: 'v0.16.1'
         commit: 'sha1-c15befa75a744f5b6f6e3b48de2b0691a8894096'
