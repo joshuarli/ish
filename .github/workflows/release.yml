@@ -45,7 +45,7 @@ jobs:
           echo "default_branch=$default_branch" >> "$GITHUB_OUTPUT"
       - name: Require green CI and an unreleased commit
         id: gate
-        uses: laputa-systems/buildlib/release-gate@release-7e4ac4b5bb2befca002e2af178f3319c637d27a1
+        uses: laputa-systems/buildlib/release-gate@v0.16.1
         with:
           workflows: |
             .github/workflows/ci.yml
