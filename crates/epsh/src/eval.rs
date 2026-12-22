@@ -451,6 +451,13 @@ pub struct ShellOpts {
     /// terminal over across the same session. Set by embedders that place
     /// foreground children on a capture terminal.
     pub foreground_ctty: bool,
+    /// Run children in the shell's own process group, as a POSIX shell without
+    /// job control does, so signals sent to the group reach them too. Background
+    /// commands then ignore SIGINT and SIGQUIT and read from `/dev/null`.
+    ///
+    /// Ignored for an interactive shell and while a cancellation flag or
+    /// timeout is set, because those need a group they can terminate.
+    pub shared_process_group: bool,
 }
 
 impl ShellOpts {
@@ -684,6 +691,7 @@ impl ShellBuilder {
                 noexec: self.noexec,
                 interactive: self.interactive,
                 foreground_ctty: false,
+                shared_process_group: false,
             },
             traps: FxHashMap::default(),
             traps_inherited: false,
@@ -918,6 +926,17 @@ impl Shell {
         Ok(())
     }
 
+    fn detach_background(&self) -> std::io::Result<()> {
+        crate::signal::ignore_signal(rustix::process::Signal::INT)?;
+        crate::signal::ignore_signal(rustix::process::Signal::QUIT)?;
+        let null = OwnedFd::from(std::fs::File::open("/dev/null")?);
+        if null.as_raw_fd() == 0 {
+            std::mem::forget(null);
+            return Ok(());
+        }
+        sys::dup2_result(null.as_raw_fd(), 0)
+    }
+
     pub(crate) fn forget_inherited_traps(&mut self) {
         if std::mem::take(&mut self.traps_inherited) {
             self.traps.retain(|name, action| name != "EXIT" && action.is_empty());
@@ -1005,8 +1024,22 @@ impl Shell {
         self.child_groups.get(&pid).copied().unwrap_or(pid)
     }
 
-    fn terminate_group(&self, pgid: i32) {
-        if let Some(group) = rustix::process::Pid::from_raw(pgid) {
+    fn shares_process_group(&self) -> bool {
+        self.in_forked_child
+            || (self.opts.shared_process_group && !self.opts.interactive && self.cancel.is_none() && self.timeout.is_none())
+    }
+
+    /// The group a new child joins, or 0 for a group of its own.
+    fn new_child_group(&self) -> i32 {
+        if self.shares_process_group() { rustix::process::getpgrp().as_raw_pid() } else { 0 }
+    }
+
+    fn terminate_child(&self, pid: i32, pgid: i32) {
+        if !self.in_forked_child && pgid == rustix::process::getpgrp().as_raw_pid() {
+            if let Some(child) = rustix::process::Pid::from_raw(pid) {
+                let _ = rustix::process::kill_process(child, rustix::process::Signal::KILL);
+            }
+        } else if let Some(group) = rustix::process::Pid::from_raw(pgid) {
             let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
         }
     }
@@ -1021,7 +1054,7 @@ impl Shell {
         let mut interruption = None;
         while relays.handles.iter().any(|handle| !handle.is_finished()) {
             if interruption.is_none() && let Err(error) = self.check_cancel() {
-                self.terminate_group(self.child_group(pid));
+                self.terminate_child(pid, self.child_group(pid));
                 interruption = Some(error);
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -1377,7 +1410,7 @@ impl Shell {
                 }
             }
             if interruption.is_none() && let Err(error) = self.check_cancel() {
-                self.terminate_group(pgid);
+                self.terminate_child(pid, pgid);
                 interruption = Some(error);
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -1418,7 +1451,7 @@ impl Shell {
                 if pgid == rustix::process::getpgrp().as_raw_pid() {
                     let _ = rustix::process::kill_process(rustix::process::Pid::from_raw(pid).unwrap(), rustix::process::Signal::KILL);
                 } else {
-                    self.terminate_group(pgid);
+                    self.terminate_child(pid, pgid);
                 }
                 owned_children.push(pid);
             } else {
@@ -2388,7 +2421,7 @@ impl Shell {
                 });
             }
         }
-        if !self.in_forked_child && !self.opts.foreground_ctty { cmd.process_group(0); }
+        if !self.shares_process_group() && !self.opts.foreground_ctty { cmd.process_group(0); }
 
         cmd.env_clear();
         for (k, v) in env {
@@ -2430,7 +2463,7 @@ impl Shell {
         let result = match cmd.spawn() {
             Ok(mut child) => {
                 let child_id = child.id() as i32;
-                let pgid = if self.in_forked_child { rustix::process::getpgrp().as_raw_pid() } else { child_id };
+                let pgid = if self.shares_process_group() { rustix::process::getpgrp().as_raw_pid() } else { child_id };
                 self.track_child(child_id, pgid);
                 let mut streams = Vec::new();
                 if let Some(stdout) = child.stdout.take() {
@@ -2480,7 +2513,7 @@ impl Shell {
             std::os::unix::net::UnixStream::from(sys::duplicate_fd_above(gate_writer.as_raw_fd(), 3)?)
         } else { gate_writer };
         let mut children = Vec::new();
-        let mut pgid = if self.in_forked_child { rustix::process::getpgrp().as_raw_pid() } else { 0 };
+        let mut pgid = self.new_child_group();
         for (i, cmd) in commands.iter().enumerate() {
             let pid = match self.fork_evaluator(pgid) {
                 Ok(pid) => pid,
@@ -2559,7 +2592,7 @@ impl Shell {
         redirs: &[Redir],
     ) -> crate::error::Result<ExitStatus> {
         let outputs = self.fork_outputs(true)?;
-        let parent_group = if self.in_forked_child { rustix::process::getpgrp().as_raw_pid() } else { 0 };
+        let parent_group = self.new_child_group();
         let pid = self.fork_evaluator(parent_group)?;
         if pid < 0 { return Err(ShellError::Io(std::io::Error::last_os_error())); }
         if pid == 0 {
@@ -2596,11 +2629,14 @@ impl Shell {
         redirs: &[Redir],
     ) -> crate::error::Result<ExitStatus> {
         let outputs = self.fork_outputs(true)?;
-        let parent_group = if self.in_forked_child { rustix::process::getpgrp().as_raw_pid() } else { 0 };
+        let parent_group = self.new_child_group();
         let pid = self.fork_evaluator(parent_group)?;
         if pid < 0 { return Err(ShellError::Io(std::io::Error::last_os_error())); }
         if pid == 0 {
             if self.enter_forked_child(&outputs).is_err() {
+                sys::exit_child(ExitStatus::FAILURE);
+            }
+            if self.opts.shared_process_group && self.detach_background().is_err() {
                 sys::exit_child(ExitStatus::FAILURE);
             }
             // The forked child is the subshell itself, so `$!` names the process that runs the body.
@@ -2640,7 +2676,7 @@ impl Shell {
         let (read_end, write_end) = sys::pipe_owned()?;
         let flags = rustix::fs::fcntl_getfl(&read_end).map_err(std::io::Error::from)?;
         rustix::fs::fcntl_setfl(&read_end, flags | rustix::fs::OFlags::NONBLOCK).map_err(std::io::Error::from)?;
-        let parent_group = if self.in_forked_child { rustix::process::getpgrp().as_raw_pid() } else { 0 };
+        let parent_group = self.new_child_group();
         let pid = self.fork_evaluator(parent_group)?;
         if pid < 0 { return Err(ShellError::Io(std::io::Error::last_os_error())); }
         if pid == 0 {
@@ -2685,7 +2721,7 @@ impl Shell {
                 Err(error) => break Err(ShellError::Io(error.into())),
             }
         };
-        if read_result.is_err() { self.terminate_group(pgid); }
+        if read_result.is_err() { self.terminate_child(pid, pgid); }
         let waited = self.wait_child(pid);
         read_result?;
         self.exit_status = waited?;

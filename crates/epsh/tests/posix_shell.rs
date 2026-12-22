@@ -1,3 +1,5 @@
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -166,4 +168,45 @@ fn the_shell_starts_with_its_parent_pid_and_getopts_index() {
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), format!("{} 1\n", std::process::id()));
+}
+
+#[test]
+fn a_signal_to_the_shells_group_reaches_every_child() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_epsh"))
+        .args(["-c", "sleep 30 & sleep 30 | cat & (echo ready; sleep 30)"])
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    output.read_line(&mut line).unwrap();
+    assert_eq!(line, "ready\n");
+    let started = Instant::now();
+    let group = rustix::process::Pid::from_child(&child);
+    rustix::process::kill_process_group(group, rustix::process::Signal::TERM).unwrap();
+    let mut rest = String::new();
+    output.read_to_string(&mut rest).unwrap();
+    assert_eq!(rest, "");
+    assert!(started.elapsed() < Duration::from_secs(20), "a child outlived its group");
+    assert!(!child.wait().unwrap().success());
+}
+
+#[test]
+fn background_commands_ignore_interrupts_and_do_not_read_the_shells_input() {
+    check("/bin/sh -c 'kill -INT $$; echo survived' & wait $!; echo $?", "survived\n0\n", 0);
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("script");
+    std::fs::write(&script, "cat & wait $!\n(cat) & wait $!\ncat < \"$0\" & wait $!\ncat\n").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_epsh"))
+        .arg(&script)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"input\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    let expected = format!("{}input\n", std::fs::read_to_string(&script).unwrap());
+    assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
 }
