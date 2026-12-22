@@ -438,47 +438,17 @@ impl Parser {
                         span: tok_span,
                     });
                 }
-                Token::Assignment { name, value } if !args.is_empty() => {
-                    self.next()?;
-                    let mut parts = vec![WordPart::Literal(format!("{}=", name).into())];
-                    parts.extend(value.clone());
-                    args.push(Word {
-                        parts,
-                        span: tok_span,
-                    });
-                }
                 tok if args.is_empty() && !tok.is_redir() => break,
-                Token::If
-                | Token::Then
-                | Token::Else
-                | Token::Elif
-                | Token::Fi
-                | Token::Do
-                | Token::Done
-                | Token::Case
-                | Token::Esac
-                | Token::While
-                | Token::Until
-                | Token::For
-                | Token::In
-                | Token::Lbrace
-                | Token::Rbrace
-                | Token::Bang
-                    if !args.is_empty() =>
-                {
-                    self.next()?;
-                    let text = reserved_word_text(&tok);
-                    args.push(Word {
-                        parts: vec![WordPart::Literal(ShellBytes::from(text))],
-                        span: tok_span,
-                    });
-                }
                 _ if tok.is_redir() => {
                     self.next()?;
                     let redir = self.parse_redir_after_op(&tok, tok_span)?;
                     redirs.push(redir);
                 }
-                _ => break,
+                _ => {
+                    let Some(parts) = word_parts(&tok) else { break };
+                    self.next()?;
+                    args.push(Word { parts, span: tok_span });
+                }
             }
         }
 
@@ -543,25 +513,13 @@ impl Parser {
                 self.lexer.recognize_reserved = false;
                 let (word_tok, word_span) = self.next()?;
                 self.lexer.recognize_reserved = true;
-                let word = match word_tok {
-                    Token::Word(parts, _) => Word {
-                        parts,
+                let Some(parts) = word_parts(&word_tok) else {
+                    return Err(ShellError::Syntax {
+                        msg: format!("expected filename, got {word_tok:?}"),
                         span: word_span,
-                    },
-                    ref tok => {
-                        let text = reserved_word_text(tok);
-                        if text.is_empty() {
-                            return Err(ShellError::Syntax {
-                                msg: format!("expected filename, got {word_tok:?}"),
-                                span: word_span,
-                            });
-                        }
-                        Word {
-                            parts: vec![WordPart::Literal(ShellBytes::from(text))],
-                            span: word_span,
-                        }
-                    }
+                    });
                 };
+                let word = Word { parts, span: word_span };
 
                 let kind = match op {
                     Token::Less => RedirKind::Input(word),
@@ -775,21 +733,16 @@ impl Parser {
             self.next()?;
             let mut words = Vec::new();
             loop {
-                let (tok, tok_span) = self.peek()?;
-                match tok {
-                    Token::Word(parts, _) => {
-                        self.next()?;
-                        words.push(Word {
-                            parts: parts.clone(),
-                            span: tok_span,
-                        });
-                    }
-                    Token::Semi | Token::Newline => {
-                        self.next()?;
-                        break;
-                    }
-                    _ => break,
+                let (tok, span) = self.peek()?;
+                if let Some(parts) = word_parts(&tok) {
+                    self.next()?;
+                    words.push(Word { parts, span });
+                    continue;
                 }
+                if matches!(tok, Token::Semi | Token::Newline) {
+                    self.next()?;
+                }
+                break;
             }
             Some(words)
         } else {
@@ -829,18 +782,13 @@ impl Parser {
         self.lexer.recognize_reserved = false;
         let (word_tok, word_span) = self.next()?;
         self.lexer.recognize_reserved = true;
-        let word = match word_tok {
-            Token::Word(parts, _) => Word {
-                parts,
+        let Some(parts) = word_parts(&word_tok) else {
+            return Err(ShellError::Syntax {
+                msg: format!("expected word after 'case', got {word_tok:?}"),
                 span: word_span,
-            },
-            other => {
-                return Err(ShellError::Syntax {
-                    msg: format!("expected word after 'case', got {other:?}"),
-                    span: word_span,
-                });
-            }
+            });
         };
+        let word = Word { parts, span: word_span };
 
         self.skip_newlines()?;
         self.expect(&Token::In)?;
@@ -882,26 +830,13 @@ impl Parser {
             self.lexer.recognize_reserved = false;
             let (tok, tok_span) = self.next()?;
             self.lexer.recognize_reserved = true;
-            let pat = match tok {
-                Token::Word(parts, _) => Word {
-                    parts,
+            let Some(parts) = word_parts(&tok) else {
+                return Err(ShellError::Syntax {
+                    msg: format!("expected pattern in case arm, got {tok:?}"),
                     span: tok_span,
-                },
-                ref other => {
-                    let text = reserved_word_text(other);
-                    if text.is_empty() {
-                        return Err(ShellError::Syntax {
-                            msg: format!("expected pattern in case arm, got {tok:?}"),
-                            span: tok_span,
-                        });
-                    }
-                    Word {
-                        parts: vec![WordPart::Literal(ShellBytes::from(text))],
-                        span: tok_span,
-                    }
-                }
+                });
             };
-            patterns.push(pat);
+            patterns.push(Word { parts, span: tok_span });
 
             let (tok, _) = self.peek()?;
             if tok == Token::Pipe {
@@ -1640,6 +1575,21 @@ fn is_command_start(tok: &Token) -> bool {
             | Token::Lbrace
             | Token::Bang
     )
+}
+
+/// The word a token stands for where the grammar takes any word: there, an assignment or a
+/// reserved word is plain text.
+fn word_parts(tok: &Token) -> Option<Vec<WordPart>> {
+    match tok {
+        Token::Word(parts, _) => Some(parts.clone()),
+        Token::Assignment { name, value } => {
+            Some(std::iter::once(WordPart::Literal(format!("{name}=").into())).chain(value.iter().cloned()).collect())
+        }
+        _ => {
+            let text = reserved_word_text(tok);
+            (!text.is_empty()).then(|| vec![WordPart::Literal(ShellBytes::from(text))])
+        }
+    }
 }
 
 fn reserved_word_text(tok: &Token) -> &'static str {

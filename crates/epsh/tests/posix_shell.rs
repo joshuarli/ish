@@ -131,3 +131,39 @@ fn printf_and_echo_expand_octal_escapes() {
     check("printf '%b|' 'a\\0101b\\101' 'c\\cd' e", "aAbA|c", 0);
     check("echo -e 'a\\0101\\c'; echo b", "aAb\n", 0);
 }
+
+#[test]
+fn positional_parameters_past_nine_are_expanded() {
+    check("f() { echo \"${10}|${#10}|${10#t}|${11-unset}|$10\"; }; f 1 2 3 4 5 6 7 8 9 ten", "ten|3|en|unset|10\n", 0);
+    check("set -u; f() { echo \"${10}\"; }; f 1 2 3 4 5 6 7 8 9 ten", "ten\n", 0);
+}
+
+#[test]
+fn nounset_rejects_an_unset_positional_parameter() {
+    for script in ["set -u; echo $1", "set -u; echo ${10}", "set -u; echo $!"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_epsh")).args(["-c", script]).output().unwrap();
+        assert!(!output.status.success(), "{script}");
+        assert!(output.stdout.is_empty(), "{script}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("parameter not set"), "{script}");
+    }
+    check("set -u; echo \"$@\" $# ${1-none}", "0 none\n", 0);
+}
+
+#[test]
+fn assignments_and_reserved_words_are_text_where_any_word_fits() {
+    check("case a=b in x|a=*) echo yes;; esac", "yes\n", 0);
+    check("case if in then|if) echo yes;; esac", "yes\n", 0);
+    check("for word in a=b if done; do echo $word; done", "a=b\nif\ndone\n", 0);
+    let dir = tempfile::tempdir().unwrap();
+    check(&format!("cd '{}'; echo text > a=b; cat a=b", dir.path().display()), "text\n", 0);
+}
+
+#[test]
+fn the_shell_starts_with_its_parent_pid_and_getopts_index() {
+    let output = Command::new(env!("CARGO_BIN_EXE_epsh"))
+        .args(["-c", "echo $PPID $OPTIND"])
+        .envs([("PPID", "9"), ("OPTIND", "9")])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), format!("{} 1\n", std::process::id()));
+}

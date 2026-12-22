@@ -314,9 +314,8 @@ fn expand_param_to_fragments(
         sh.vars().get_shell(name)
     };
 
-    // set -u: error on unset variables (not special params, not ops that handle unset)
+    // set -u: error on unset parameters, except in the operators that handle unset ones
     if raw_value.is_none()
-        && !is_special_param(name)
         && sh.nounset()
         && matches!(
             param.op,
@@ -469,9 +468,8 @@ fn expand_param(param: &ParamExpr, sh: &mut dyn ShellExpand) -> crate::error::Re
         sh.vars().get_shell(name)
     };
 
-    // set -u: error on unset variables (not special params, not ops that handle unset)
+    // set -u: error on unset parameters, except in the operators that handle unset ones
     if raw_value.is_none()
-        && !is_special_param(name)
         && sh.nounset()
         && matches!(
             param.op,
@@ -602,7 +600,7 @@ fn expand_tilde(user: &crate::shell_bytes::ShellBytes, sh: &dyn ShellExpand) -> 
 /// Check if a parameter name is a special parameter.
 fn is_special_param(name: &str) -> bool {
     matches!(name, "@" | "*" | "#" | "?" | "-" | "$" | "!" | "0")
-        || (name.len() == 1 && name.chars().next().unwrap().is_ascii_digit())
+        || name.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// Field splitting based on IFS.
