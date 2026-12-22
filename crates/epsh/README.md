@@ -202,7 +202,9 @@ from a terminal prints usage. Use `epsh -h` or `epsh --help` for the complete ru
 
 epsh does not provide prompts, line editing, history, aliases, job-control
 builtins, here-strings, extended globs, arrays, typeset, or select. Traps run
-between commands, not while the shell is blocked waiting for a child. The
+after the command that was running when the signal arrived; only the `wait`
+builtin returns early. A subshell takes the default action for every signal its
+parent trapped, until it sets a trap of its own. The
 ~user form of tilde expansion remains literal; a leading ~ expands from HOME.
 
 For help, see the [project repository](https://github.com/joshuarli/ish) or

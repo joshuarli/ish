@@ -386,6 +386,8 @@ pub struct Shell {
     pub(crate) loop_depth: usize,
     pub(crate) opts: ShellOpts,
     pub(crate) traps: FxHashMap<String, String>,
+    pub(crate) traps_inherited: bool,
+    pub(crate) trap_status: Option<ExitStatus>,
     pub(crate) tested: bool,
     pub(crate) in_forked_child: bool,
     owner_pid: u32,
@@ -684,6 +686,8 @@ impl ShellBuilder {
                 foreground_ctty: false,
             },
             traps: FxHashMap::default(),
+            traps_inherited: false,
+            trap_status: None,
             tested: false,
             in_forked_child: false,
             owner_pid: std::process::id(),
@@ -865,7 +869,9 @@ impl Shell {
         drop(stdout_guard);
         if pid == 0 {
             let status = rustix::process::setpgid(None, rustix::process::Pid::from_raw(pgid))
-                .map_or_else(|error| error.raw_os_error(), |_| 0);
+                .map_err(std::io::Error::from)
+                .and_then(|()| self.reset_caught_signals())
+                .map_or_else(|error| error.raw_os_error().unwrap_or(libc::EINVAL), |()| 0);
             let mut writer = std::fs::File::from(control_write);
             if writer.write_all(&status.to_ne_bytes()).is_err() || status != 0 {
                 sys::exit_child(ExitStatus::FAILURE);
@@ -896,6 +902,26 @@ impl Shell {
             self.child_controls.insert(pid, reader);
         }
         Ok(pid)
+    }
+
+    /// A forked evaluator takes the default action for every signal its parent caught.
+    /// The inherited actions stay listed until the child sets a trap of its own.
+    fn reset_caught_signals(&mut self) -> std::io::Result<()> {
+        for (name, action) in &self.traps {
+            if !action.is_empty() && let Some(signal) = crate::signal::name_to_signal(name) {
+                crate::signal::reset_handler(signal)?;
+            }
+        }
+        crate::signal::take_pending();
+        self.traps_inherited = true;
+        self.trap_status = None;
+        Ok(())
+    }
+
+    pub(crate) fn forget_inherited_traps(&mut self) {
+        if std::mem::take(&mut self.traps_inherited) {
+            self.traps.retain(|name, action| name != "EXIT" && action.is_empty());
+        }
     }
 
     fn read_child_startup(&self, reader: &std::fs::File) -> crate::error::Result<i32> {
@@ -1050,6 +1076,8 @@ impl Shell {
             loop_depth: 0,
             opts: ShellOpts::default(),
             traps: FxHashMap::default(),
+            traps_inherited: false,
+            trap_status: None,
             tested: false,
             in_forked_child: false,
             owner_pid: std::process::id(),
@@ -1299,6 +1327,24 @@ impl Shell {
         if !msg.ends_with('\n') {
             self.write_err("\n");
         }
+    }
+
+    /// Waits for an owned child for the `wait` builtin. A signal with a trap ends the wait
+    /// early with 128 plus the signal number and leaves the child running.
+    pub(crate) fn wait_child_or_trap(&mut self, pid: i32) -> crate::error::Result<(ExitStatus, bool)> {
+        let child = rustix::process::Pid::from_raw(pid).unwrap();
+        while self.traps.iter().any(|(name, action)| name != "EXIT" && !action.is_empty()) && self.check_cancel().is_ok() {
+            if let Some(signum) = crate::signal::first_pending() {
+                return Ok((ExitStatus::from_signal(signum), true));
+            }
+            let options = rustix::process::WaitIdOptions::EXITED | rustix::process::WaitIdOptions::NOWAIT | rustix::process::WaitIdOptions::NOHANG;
+            match rustix::process::waitid(rustix::process::WaitId::Pid(child), options) {
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(5)),
+                Err(rustix::io::Errno::INTR) => {}
+                _ => break,
+            }
+        }
+        self.wait_owned_child(pid).map(|status| (status, false))
     }
 
     fn wait_child(&mut self, pid: i32) -> crate::error::Result<ExitStatus> {
@@ -1642,45 +1688,61 @@ impl Shell {
                     return ProgramOutcome::Completed(self.exit_status);
                 }
             }
-            self.run_pending_traps();
         }
 
         self.run_exit_trap();
         ProgramOutcome::Completed(self.exit_status)
     }
 
-    fn eval_trap_program(&mut self, program: &Program) {
+    fn eval_trap_action(&mut self, action: &str) -> crate::error::Result<()> {
+        let mut parser = Parser::from_shell_string(action);
+        let program = match parser.parse() {
+            Ok(program) => program,
+            Err(error) => {
+                self.err_msg(&format!("epsh: trap: {error}"));
+                return Ok(());
+            }
+        };
+        let status = self.exit_status;
+        let outer_status = self.trap_status.replace(status);
+        let tested = std::mem::take(&mut self.tested);
+        self.ev_exit = false;
+        let mut result = Ok(());
         for command in &program.commands {
-            if let Err(error @ (ShellError::CallbackProcess { .. } | ShellError::CommandRefused { .. })) = self.eval_command(command) {
-                self.report_child_refusal(&error);
-                self.err_msg(&format!("epsh: {error}"));
-                break;
+            match self.eval_command(command) {
+                Ok(_) => {}
+                Err(error @ (ShellError::Exit(_) | ShellError::Return(_) | ShellError::Break(_) | ShellError::Continue(_)
+                    | ShellError::Cancelled | ShellError::TimedOut | ShellError::Stopped { .. })) => {
+                    result = Err(error);
+                    break;
+                }
+                Err(error) => {
+                    self.report_child_refusal(&error);
+                    self.err_msg(&format!("epsh: {error}"));
+                    break;
+                }
             }
         }
+        self.tested = tested;
+        self.trap_status = outer_status;
+        self.exit_status = status;
+        result
     }
 
-    fn run_pending_traps(&mut self) {
+    fn run_pending_traps(&mut self) -> crate::error::Result<()> {
         for sig_name in crate::signal::take_pending() {
-            if let Some(action) = self.traps.get(sig_name) {
-                if action.is_empty() {
-                    continue;
-                }
-                let action = action.clone();
-                let mut parser = Parser::from_shell_string(&action);
-                if let Ok(program) = parser.parse() {
-                    self.eval_trap_program(&program);
-                }
+            if let Some(action) = self.traps.get(sig_name).filter(|action| !action.is_empty()).cloned() {
+                self.eval_trap_action(&action)?;
             }
         }
+        Ok(())
     }
 
     pub(crate) fn run_exit_trap(&mut self) {
-        if let Some(action) = self.traps.remove("EXIT") {
-            let status = self.exit_status;
-            let mut parser = Parser::from_shell_string(&action);
-            if let Ok(program) = parser.parse() {
-                self.eval_trap_program(&program);
-            }
+        self.forget_inherited_traps();
+        if let Some(action) = self.traps.remove("EXIT")
+            && let Err(ShellError::Exit(status)) = self.eval_trap_action(&action)
+        {
             self.exit_status = status;
         }
     }
@@ -1748,6 +1810,9 @@ impl Shell {
                 | Command::Subshell { .. }
                 | Command::Background { .. }
         );
+        if is_leaf {
+            self.run_pending_traps()?;
+        }
         if self.opts.errexit && is_leaf && !self.tested && !is_bang && !status.success() {
             return Err(ShellError::Exit(status));
         }
@@ -2463,7 +2528,9 @@ impl Shell {
                         if matches!(error, ShellError::CallbackProcess { .. } | ShellError::CommandRefused { .. }) { ExitStatus::MISUSE } else { ExitStatus::FAILURE }
                     }
                 };
-                sys::exit_child(status);
+                self.exit_status = status;
+                self.run_exit_trap();
+                sys::exit_child(self.exit_status);
             }
             if pgid == 0 { pgid = pid; }
             children.push(pid);
@@ -2499,7 +2566,6 @@ impl Shell {
             if self.enter_forked_child(&outputs).is_err() {
                 sys::exit_child(ExitStatus::FAILURE);
             }
-            self.traps.remove("EXIT");
             let _saved = match self.setup_redirections(redirs) {
                 Ok(saved) => saved,
                 Err(error) => {
@@ -2516,8 +2582,9 @@ impl Shell {
                     if matches!(error, ShellError::CallbackProcess { .. } | ShellError::CommandRefused { .. }) { ExitStatus::MISUSE } else { ExitStatus::FAILURE }
                 }
             };
+            self.exit_status = status;
             self.run_exit_trap();
-            sys::exit_child(status);
+            sys::exit_child(self.exit_status);
         }
         self.relay_fork_outputs(pid, outputs, &[pid])?;
         self.wait_child(pid)
@@ -2536,8 +2603,12 @@ impl Shell {
             if self.enter_forked_child(&outputs).is_err() {
                 sys::exit_child(ExitStatus::FAILURE);
             }
-            self.traps.remove("EXIT");
-            let _saved = match self.setup_redirections(redirs) {
+            // The forked child is the subshell itself, so `$!` names the process that runs the body.
+            let (cmd, subshell_redirs) = match cmd {
+                Command::Subshell { body, redirs, .. } => (body.as_ref(), redirs.as_slice()),
+                _ => (cmd, [].as_slice()),
+            };
+            let _saved = match self.setup_redirections(redirs).and_then(|saved| Ok((saved, self.setup_redirections(subshell_redirs)?))) {
                 Ok(saved) => saved,
                 Err(error) => {
                     self.report_child_refusal(&error);
@@ -2545,6 +2616,7 @@ impl Shell {
                     sys::exit_child(ExitStatus::FAILURE);
                 }
             };
+            self.ev_exit = true;
             let status = match self.eval_command(cmd) {
                 Ok(status) | Err(ShellError::Exit(status)) => status,
                 Err(error) => {
@@ -2553,7 +2625,9 @@ impl Shell {
                     if matches!(error, ShellError::CallbackProcess { .. } | ShellError::CommandRefused { .. }) { ExitStatus::MISUSE } else { ExitStatus::FAILURE }
                 }
             };
-            sys::exit_child(status);
+            self.exit_status = status;
+            self.run_exit_trap();
+            sys::exit_child(self.exit_status);
         }
         self.relay_fork_outputs(pid, outputs, &[pid])?;
         self.last_bg_pid = Some(pid as u32);
@@ -2576,7 +2650,6 @@ impl Shell {
             }
             drop(read_end);
             drop(write_end);
-            self.traps.remove("EXIT");
             let status = match self.eval_in_command_substitution(cmd) {
                 Ok(status) | Err(ShellError::Exit(status)) => status,
                 Err(error) => {
@@ -2585,8 +2658,9 @@ impl Shell {
                     ExitStatus::MISUSE
                 }
             };
+            self.exit_status = status;
             self.run_exit_trap();
-            sys::exit_child(status);
+            sys::exit_child(self.exit_status);
         }
         drop(write_end);
         let pgid = if parent_group == 0 { pid } else { parent_group };
@@ -2664,7 +2738,7 @@ mod tests {
             shell.enter_forked_child(&[]).unwrap();
             crate::signal::install_handler(rustix::process::Signal::USR1).unwrap();
             rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::USR1).unwrap();
-            shell.run_pending_traps();
+            shell.run_pending_traps().unwrap();
             sys::exit_child(shell.exit_status);
         }
         let status = rustix::process::waitid(

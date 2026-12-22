@@ -255,9 +255,10 @@ impl Parser {
                 }
                 Token::Amp => {
                     self.next()?;
-                    cmd = Command::Background {
-                        cmd: Box::new(cmd),
-                        redirs: Vec::new(),
+                    let background = |cmd| Command::Background { cmd, redirs: Vec::new() };
+                    cmd = match cmd {
+                        Command::Sequence(earlier, last) => Command::Sequence(earlier, Box::new(background(last))),
+                        only => background(Box::new(only)),
                     };
                     if allow_newline_sep {
                         self.skip_newlines()?;

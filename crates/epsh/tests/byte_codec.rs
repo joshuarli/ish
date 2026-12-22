@@ -197,7 +197,7 @@ fn builtin_byte_consumers_preserve_unicode_units_and_raw_data() {
         .arg("-c").arg(OsString::from_vec(source)).output().unwrap();
     assert!(output.status.success(), "{:?}", output.stderr);
     assert_eq!(output.stdout, b"a:\x80\xee\x80\x80");
-    assert_eq!(captured(b"printf '\\0200'", true), b"\x80");
+    assert_eq!(captured(b"printf '\\200'", true), b"\x80");
 }
 
 #[test]

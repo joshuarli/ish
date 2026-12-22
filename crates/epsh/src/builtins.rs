@@ -102,7 +102,10 @@ impl Shell {
                 Some(ExitStatus::SUCCESS)
             }
             "exit" => {
-                let code = self.builtin_status_operand(name, args)?;
+                let code = match self.trap_status {
+                    Some(status) if args.len() == 1 => status,
+                    _ => self.builtin_status_operand(name, args)?,
+                };
                 return Err(ShellError::Exit(code));
             }
             "return" => {
@@ -165,20 +168,20 @@ impl Shell {
             "set" => Some(self.builtin_set(args)),
             "shift" => Some(self.builtin_shift(args)),
             "eval" => return self.builtin_eval(args).map(Some),
-            "." | "source" => Some(self.builtin_dot(args, span)?),
+            "." | "source" => Some(self.builtin_dot(&without_terminator(args), span)?),
             "test" | "[" => Some(self.builtin_test(args)),
             "read" => Some(self.builtin_read(args)),
             "local" => Some(self.builtin_local(args)),
-            "exec" => return self.builtin_exec(args, redirs, span).map(Some),
+            "exec" => return self.builtin_exec(&without_terminator(args), redirs, span).map(Some),
             "command" => Some(self.builtin_command(args, span)?),
-            "type" => Some(self.builtin_type(args)),
+            "type" => Some(self.builtin_type(&without_terminator(args))),
             "wait" => return self.builtin_wait(args).map(Some),
             "trap" => Some(self.builtin_trap(args)),
             "kill" => Some(self.builtin_kill(args)),
-            "umask" => Some(self.builtin_umask(args)),
+            "umask" => Some(self.builtin_umask(&without_terminator(args))),
             "ulimit" => Some(self.builtin_ulimit(args)),
             "getopts" => Some(self.builtin_getopts(args)),
-            "printf" => Some(self.builtin_printf(args)),
+            "printf" => Some(self.builtin_printf(&without_terminator(args))),
             _ => None,
         };
 
@@ -221,7 +224,9 @@ impl Shell {
 
         let mut text = args[i..].join(" ");
         if escape {
-            text = unescape_echo(&text);
+            let (unescaped, stopped) = unescape(&text);
+            text = unescaped;
+            newline &= !stopped;
         }
         if newline {
             text.push('\n');
@@ -449,6 +454,7 @@ impl Shell {
         if program.commands.is_empty() {
             return Ok(ExitStatus::SUCCESS);
         }
+        self.ev_exit &= program.commands.len() == 1;
         let mut status = ExitStatus::SUCCESS;
         for cmd in &program.commands {
             status = self.eval_command(cmd)?;
@@ -783,7 +789,10 @@ impl Shell {
         if args.len() == 1 {
             for pid in self.child_pids.clone() {
                 if self.child_pids.contains(&pid) {
-                    self.wait_owned_child(pid)?;
+                    let (status, trapped) = self.wait_child_or_trap(pid)?;
+                    if trapped {
+                        return Ok(status);
+                    }
                 }
             }
             return Ok(ExitStatus::SUCCESS);
@@ -793,7 +802,13 @@ impl Shell {
         for operand in &args[1..] {
             let pid = operand.parse::<i32>().ok();
             match pid.filter(|pid| self.child_pids.contains(pid)) {
-                Some(pid) => status = self.wait_owned_child(pid)?,
+                Some(pid) => {
+                    let (waited, trapped) = self.wait_child_or_trap(pid)?;
+                    if trapped {
+                        return Ok(waited);
+                    }
+                    status = waited;
+                }
                 None => {
                     self.err_msg(&format!("wait: {operand}: not a child"));
                     status = ExitStatus::from(127);
@@ -822,8 +837,10 @@ impl Shell {
                 }
                 return ExitStatus::SUCCESS;
             }
+            self.forget_inherited_traps();
             return self.reset_named_trap(sig);
         }
+        self.forget_inherited_traps();
         let action = &args[offset];
         let mut status = ExitStatus::SUCCESS;
         for sig_name in &args[offset + 1..] {
@@ -937,13 +954,14 @@ impl Shell {
             let sig_name = args[i].to_uppercase();
             match crate::signal::name_to_signal(&sig_name) {
                 Some(s) => signum = s.as_raw(),
+                None if sig_name == "0" => signum = 0,
                 None => {
                     self.err_msg(&format!("kill: {}: invalid signal specification", args[i]));
                     return ExitStatus::FAILURE;
                 }
             }
             i += 1;
-        } else if args[i].starts_with('-') && args[i].len() > 1 {
+        } else if args[i].starts_with('-') && args[i].len() > 1 && args[i] != "--" {
             let spec = &args[i][1..];
             // kill -9 pid... or kill -TERM pid...
             if let Ok(n) = spec.parse::<i32>() {
@@ -958,6 +976,9 @@ impl Shell {
                     }
                 }
             }
+            i += 1;
+        }
+        if args.get(i).is_some_and(|arg| arg == "--") {
             i += 1;
         }
 
@@ -1164,12 +1185,10 @@ impl Shell {
     }
 
     fn builtin_printf(&self, args: &[String]) -> ExitStatus {
-        if args.len() < 2 {
+        let Some(format) = args.get(1) else {
             self.err_msg("printf: usage: printf format [arguments]");
             return ExitStatus::FAILURE;
-        }
-
-        let format = &args[1];
+        };
         let mut arg_idx = 2;
         let fmt_chars: Vec<char> = format.chars().collect();
         let mut out = String::new();
@@ -1194,18 +1213,12 @@ impl Shell {
                             'b' => out.push('\x08'),
                             'f' => out.push('\x0c'),
                             'v' => out.push('\x0b'),
-                            '0' => {
-                                i += 1;
+                            '0'..='7' => {
                                 let start = i;
-                                while i < fmt_chars.len()
-                                    && i < start + 3
-                                    && matches!(fmt_chars[i], '0'..='7')
-                                {
+                                while i < fmt_chars.len() && i < start + 3 && matches!(fmt_chars[i], '0'..='7') {
                                     i += 1;
                                 }
-                                let oct: String = fmt_chars[start..i].iter().collect();
-                                let n = u8::from_str_radix(&oct, 8).unwrap_or(0);
-                                out.push_str(&crate::encoding::bytes_to_str(&[n]));
+                                push_octal(&mut out, &fmt_chars[start..i]);
                                 continue;
                             }
                             c => {
@@ -1320,7 +1333,12 @@ impl Shell {
                         'b' => {
                             let val = args.get(arg_idx).map(|s| s.as_str()).unwrap_or("");
                             arg_idx += 1;
-                            out.push_str(&unescape_echo(val));
+                            let (text, stopped) = unescape(val);
+                            out.push_str(&text);
+                            if stopped {
+                                self.write_out(&out);
+                                return ExitStatus::SUCCESS;
+                            }
                         }
                         c => {
                             out.push('%');
@@ -1361,31 +1379,61 @@ pub fn is_builtin(name: &str) -> bool {
     BUILTIN_NAMES.contains(&name)
 }
 
-fn unescape_echo(s: &str) -> String {
-    let mut result = String::with_capacity(s.len());
-    let mut chars = s.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            match chars.next() {
-                Some('n') => result.push('\n'),
-                Some('t') => result.push('\t'),
-                Some('\\') => result.push('\\'),
-                Some('a') => result.push('\x07'),
-                Some('b') => result.push('\x08'),
-                Some('f') => result.push('\x0c'),
-                Some('r') => result.push('\r'),
-                Some('v') => result.push('\x0b'),
-                Some(c) => {
-                    result.push('\\');
-                    result.push(c);
-                }
-                None => result.push('\\'),
-            }
-        } else {
-            result.push(ch);
+/// Drops an option terminator that comes before the first operand.
+fn without_terminator(args: &[String]) -> std::borrow::Cow<'_, [String]> {
+    match args {
+        [name, terminator, operands @ ..] if terminator == "--" => {
+            std::iter::once(name).chain(operands).cloned().collect()
         }
+        _ => args.into(),
     }
-    result
+}
+
+fn push_octal(out: &mut String, digits: &[char]) {
+    let value = digits.iter().filter_map(|digit| digit.to_digit(8)).fold(0, |value, digit| value * 8 + digit);
+    out.push_str(&crate::encoding::bytes_to_str(&[value as u8]));
+}
+
+/// Expands the escapes of `echo -e` and `printf %b`. The flag says whether `\c` ended the output.
+fn unescape(s: &str) -> (String, bool) {
+    let mut result = String::with_capacity(s.len());
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '\\' {
+            result.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        match chars.get(i) {
+            Some('n') => result.push('\n'),
+            Some('t') => result.push('\t'),
+            Some('\\') => result.push('\\'),
+            Some('a') => result.push('\x07'),
+            Some('b') => result.push('\x08'),
+            Some('c') => return (result, true),
+            Some('f') => result.push('\x0c'),
+            Some('r') => result.push('\r'),
+            Some('v') => result.push('\x0b'),
+            Some('0'..='7') => {
+                let start = if chars[i] == '0' { i + 1 } else { i };
+                i = start;
+                while i < chars.len() && i < start + 3 && matches!(chars[i], '0'..='7') {
+                    i += 1;
+                }
+                push_octal(&mut result, &chars[start..i]);
+                continue;
+            }
+            Some(c) => {
+                result.push('\\');
+                result.push(*c);
+            }
+            None => result.push('\\'),
+        }
+        i += 1;
+    }
+    (result, false)
 }
 
 /// exec family helpers
