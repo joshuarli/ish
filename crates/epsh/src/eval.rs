@@ -386,6 +386,8 @@ pub struct Shell {
     pub(crate) loop_depth: usize,
     pub(crate) opts: ShellOpts,
     pub(crate) traps: FxHashMap<String, String>,
+    pub(crate) traps_inherited: bool,
+    pub(crate) trap_status: Option<ExitStatus>,
     pub(crate) tested: bool,
     pub(crate) in_forked_child: bool,
     owner_pid: u32,
@@ -449,6 +451,13 @@ pub struct ShellOpts {
     /// terminal over across the same session. Set by embedders that place
     /// foreground children on a capture terminal.
     pub foreground_ctty: bool,
+    /// Run children in the shell's own process group, as a POSIX shell without
+    /// job control does, so signals sent to the group reach them too. Background
+    /// commands then ignore SIGINT and SIGQUIT and read from `/dev/null`.
+    ///
+    /// Ignored for an interactive shell and while a cancellation flag or
+    /// timeout is set, because those need a group they can terminate.
+    pub shared_process_group: bool,
 }
 
 impl ShellOpts {
@@ -682,8 +691,11 @@ impl ShellBuilder {
                 noexec: self.noexec,
                 interactive: self.interactive,
                 foreground_ctty: false,
+                shared_process_group: false,
             },
             traps: FxHashMap::default(),
+            traps_inherited: false,
+            trap_status: None,
             tested: false,
             in_forked_child: false,
             owner_pid: std::process::id(),
@@ -865,7 +877,9 @@ impl Shell {
         drop(stdout_guard);
         if pid == 0 {
             let status = rustix::process::setpgid(None, rustix::process::Pid::from_raw(pgid))
-                .map_or_else(|error| error.raw_os_error(), |_| 0);
+                .map_err(std::io::Error::from)
+                .and_then(|()| self.reset_caught_signals())
+                .map_or_else(|error| error.raw_os_error().unwrap_or(libc::EINVAL), |()| 0);
             let mut writer = std::fs::File::from(control_write);
             if writer.write_all(&status.to_ne_bytes()).is_err() || status != 0 {
                 sys::exit_child(ExitStatus::FAILURE);
@@ -896,6 +910,37 @@ impl Shell {
             self.child_controls.insert(pid, reader);
         }
         Ok(pid)
+    }
+
+    /// A forked evaluator takes the default action for every signal its parent caught.
+    /// The inherited actions stay listed until the child sets a trap of its own.
+    fn reset_caught_signals(&mut self) -> std::io::Result<()> {
+        for (name, action) in &self.traps {
+            if !action.is_empty() && let Some(signal) = crate::signal::name_to_signal(name) {
+                crate::signal::reset_handler(signal)?;
+            }
+        }
+        crate::signal::take_pending();
+        self.traps_inherited = true;
+        self.trap_status = None;
+        Ok(())
+    }
+
+    fn detach_background(&self) -> std::io::Result<()> {
+        crate::signal::ignore_signal(rustix::process::Signal::INT)?;
+        crate::signal::ignore_signal(rustix::process::Signal::QUIT)?;
+        let null = OwnedFd::from(std::fs::File::open("/dev/null")?);
+        if null.as_raw_fd() == 0 {
+            std::mem::forget(null);
+            return Ok(());
+        }
+        sys::dup2_result(null.as_raw_fd(), 0)
+    }
+
+    pub(crate) fn forget_inherited_traps(&mut self) {
+        if std::mem::take(&mut self.traps_inherited) {
+            self.traps.retain(|name, action| name != "EXIT" && action.is_empty());
+        }
     }
 
     fn read_child_startup(&self, reader: &std::fs::File) -> crate::error::Result<i32> {
@@ -979,8 +1024,22 @@ impl Shell {
         self.child_groups.get(&pid).copied().unwrap_or(pid)
     }
 
-    fn terminate_group(&self, pgid: i32) {
-        if let Some(group) = rustix::process::Pid::from_raw(pgid) {
+    fn shares_process_group(&self) -> bool {
+        self.in_forked_child
+            || (self.opts.shared_process_group && !self.opts.interactive && self.cancel.is_none() && self.timeout.is_none())
+    }
+
+    /// The group a new child joins, or 0 for a group of its own.
+    fn new_child_group(&self) -> i32 {
+        if self.shares_process_group() { rustix::process::getpgrp().as_raw_pid() } else { 0 }
+    }
+
+    fn terminate_child(&self, pid: i32, pgid: i32) {
+        if !self.in_forked_child && pgid == rustix::process::getpgrp().as_raw_pid() {
+            if let Some(child) = rustix::process::Pid::from_raw(pid) {
+                let _ = rustix::process::kill_process(child, rustix::process::Signal::KILL);
+            }
+        } else if let Some(group) = rustix::process::Pid::from_raw(pgid) {
             let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
         }
     }
@@ -995,7 +1054,7 @@ impl Shell {
         let mut interruption = None;
         while relays.handles.iter().any(|handle| !handle.is_finished()) {
             if interruption.is_none() && let Err(error) = self.check_cancel() {
-                self.terminate_group(self.child_group(pid));
+                self.terminate_child(pid, self.child_group(pid));
                 interruption = Some(error);
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -1050,6 +1109,8 @@ impl Shell {
             loop_depth: 0,
             opts: ShellOpts::default(),
             traps: FxHashMap::default(),
+            traps_inherited: false,
+            trap_status: None,
             tested: false,
             in_forked_child: false,
             owner_pid: std::process::id(),
@@ -1301,6 +1362,24 @@ impl Shell {
         }
     }
 
+    /// Waits for an owned child for the `wait` builtin. A signal with a trap ends the wait
+    /// early with 128 plus the signal number and leaves the child running.
+    pub(crate) fn wait_child_or_trap(&mut self, pid: i32) -> crate::error::Result<(ExitStatus, bool)> {
+        let child = rustix::process::Pid::from_raw(pid).unwrap();
+        while self.traps.iter().any(|(name, action)| name != "EXIT" && !action.is_empty()) && self.check_cancel().is_ok() {
+            if let Some(signum) = crate::signal::first_pending() {
+                return Ok((ExitStatus::from_signal(signum), true));
+            }
+            let options = rustix::process::WaitIdOptions::EXITED | rustix::process::WaitIdOptions::NOWAIT | rustix::process::WaitIdOptions::NOHANG;
+            match rustix::process::waitid(rustix::process::WaitId::Pid(child), options) {
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(5)),
+                Err(rustix::io::Errno::INTR) => {}
+                _ => break,
+            }
+        }
+        self.wait_owned_child(pid).map(|status| (status, false))
+    }
+
     fn wait_child(&mut self, pid: i32) -> crate::error::Result<ExitStatus> {
         self.wait_owned_child(pid)
     }
@@ -1331,7 +1410,7 @@ impl Shell {
                 }
             }
             if interruption.is_none() && let Err(error) = self.check_cancel() {
-                self.terminate_group(pgid);
+                self.terminate_child(pid, pgid);
                 interruption = Some(error);
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -1372,7 +1451,7 @@ impl Shell {
                 if pgid == rustix::process::getpgrp().as_raw_pid() {
                     let _ = rustix::process::kill_process(rustix::process::Pid::from_raw(pid).unwrap(), rustix::process::Signal::KILL);
                 } else {
-                    self.terminate_group(pgid);
+                    self.terminate_child(pid, pgid);
                 }
                 owned_children.push(pid);
             } else {
@@ -1642,45 +1721,61 @@ impl Shell {
                     return ProgramOutcome::Completed(self.exit_status);
                 }
             }
-            self.run_pending_traps();
         }
 
         self.run_exit_trap();
         ProgramOutcome::Completed(self.exit_status)
     }
 
-    fn eval_trap_program(&mut self, program: &Program) {
+    fn eval_trap_action(&mut self, action: &str) -> crate::error::Result<()> {
+        let mut parser = Parser::from_shell_string(action);
+        let program = match parser.parse() {
+            Ok(program) => program,
+            Err(error) => {
+                self.err_msg(&format!("epsh: trap: {error}"));
+                return Ok(());
+            }
+        };
+        let status = self.exit_status;
+        let outer_status = self.trap_status.replace(status);
+        let tested = std::mem::take(&mut self.tested);
+        self.ev_exit = false;
+        let mut result = Ok(());
         for command in &program.commands {
-            if let Err(error @ (ShellError::CallbackProcess { .. } | ShellError::CommandRefused { .. })) = self.eval_command(command) {
-                self.report_child_refusal(&error);
-                self.err_msg(&format!("epsh: {error}"));
-                break;
+            match self.eval_command(command) {
+                Ok(_) => {}
+                Err(error @ (ShellError::Exit(_) | ShellError::Return(_) | ShellError::Break(_) | ShellError::Continue(_)
+                    | ShellError::Cancelled | ShellError::TimedOut | ShellError::Stopped { .. })) => {
+                    result = Err(error);
+                    break;
+                }
+                Err(error) => {
+                    self.report_child_refusal(&error);
+                    self.err_msg(&format!("epsh: {error}"));
+                    break;
+                }
             }
         }
+        self.tested = tested;
+        self.trap_status = outer_status;
+        self.exit_status = status;
+        result
     }
 
-    fn run_pending_traps(&mut self) {
+    fn run_pending_traps(&mut self) -> crate::error::Result<()> {
         for sig_name in crate::signal::take_pending() {
-            if let Some(action) = self.traps.get(sig_name) {
-                if action.is_empty() {
-                    continue;
-                }
-                let action = action.clone();
-                let mut parser = Parser::from_shell_string(&action);
-                if let Ok(program) = parser.parse() {
-                    self.eval_trap_program(&program);
-                }
+            if let Some(action) = self.traps.get(sig_name).filter(|action| !action.is_empty()).cloned() {
+                self.eval_trap_action(&action)?;
             }
         }
+        Ok(())
     }
 
     pub(crate) fn run_exit_trap(&mut self) {
-        if let Some(action) = self.traps.remove("EXIT") {
-            let status = self.exit_status;
-            let mut parser = Parser::from_shell_string(&action);
-            if let Ok(program) = parser.parse() {
-                self.eval_trap_program(&program);
-            }
+        self.forget_inherited_traps();
+        if let Some(action) = self.traps.remove("EXIT")
+            && let Err(ShellError::Exit(status)) = self.eval_trap_action(&action)
+        {
             self.exit_status = status;
         }
     }
@@ -1748,6 +1843,9 @@ impl Shell {
                 | Command::Subshell { .. }
                 | Command::Background { .. }
         );
+        if is_leaf {
+            self.run_pending_traps()?;
+        }
         if self.opts.errexit && is_leaf && !self.tested && !is_bang && !status.success() {
             return Err(ShellError::Exit(status));
         }
@@ -2323,7 +2421,7 @@ impl Shell {
                 });
             }
         }
-        if !self.in_forked_child && !self.opts.foreground_ctty { cmd.process_group(0); }
+        if !self.shares_process_group() && !self.opts.foreground_ctty { cmd.process_group(0); }
 
         cmd.env_clear();
         for (k, v) in env {
@@ -2365,7 +2463,7 @@ impl Shell {
         let result = match cmd.spawn() {
             Ok(mut child) => {
                 let child_id = child.id() as i32;
-                let pgid = if self.in_forked_child { rustix::process::getpgrp().as_raw_pid() } else { child_id };
+                let pgid = if self.shares_process_group() { rustix::process::getpgrp().as_raw_pid() } else { child_id };
                 self.track_child(child_id, pgid);
                 let mut streams = Vec::new();
                 if let Some(stdout) = child.stdout.take() {
@@ -2415,7 +2513,7 @@ impl Shell {
             std::os::unix::net::UnixStream::from(sys::duplicate_fd_above(gate_writer.as_raw_fd(), 3)?)
         } else { gate_writer };
         let mut children = Vec::new();
-        let mut pgid = if self.in_forked_child { rustix::process::getpgrp().as_raw_pid() } else { 0 };
+        let mut pgid = self.new_child_group();
         for (i, cmd) in commands.iter().enumerate() {
             let pid = match self.fork_evaluator(pgid) {
                 Ok(pid) => pid,
@@ -2463,7 +2561,9 @@ impl Shell {
                         if matches!(error, ShellError::CallbackProcess { .. } | ShellError::CommandRefused { .. }) { ExitStatus::MISUSE } else { ExitStatus::FAILURE }
                     }
                 };
-                sys::exit_child(status);
+                self.exit_status = status;
+                self.run_exit_trap();
+                sys::exit_child(self.exit_status);
             }
             if pgid == 0 { pgid = pid; }
             children.push(pid);
@@ -2492,14 +2592,13 @@ impl Shell {
         redirs: &[Redir],
     ) -> crate::error::Result<ExitStatus> {
         let outputs = self.fork_outputs(true)?;
-        let parent_group = if self.in_forked_child { rustix::process::getpgrp().as_raw_pid() } else { 0 };
+        let parent_group = self.new_child_group();
         let pid = self.fork_evaluator(parent_group)?;
         if pid < 0 { return Err(ShellError::Io(std::io::Error::last_os_error())); }
         if pid == 0 {
             if self.enter_forked_child(&outputs).is_err() {
                 sys::exit_child(ExitStatus::FAILURE);
             }
-            self.traps.remove("EXIT");
             let _saved = match self.setup_redirections(redirs) {
                 Ok(saved) => saved,
                 Err(error) => {
@@ -2516,8 +2615,9 @@ impl Shell {
                     if matches!(error, ShellError::CallbackProcess { .. } | ShellError::CommandRefused { .. }) { ExitStatus::MISUSE } else { ExitStatus::FAILURE }
                 }
             };
+            self.exit_status = status;
             self.run_exit_trap();
-            sys::exit_child(status);
+            sys::exit_child(self.exit_status);
         }
         self.relay_fork_outputs(pid, outputs, &[pid])?;
         self.wait_child(pid)
@@ -2529,15 +2629,22 @@ impl Shell {
         redirs: &[Redir],
     ) -> crate::error::Result<ExitStatus> {
         let outputs = self.fork_outputs(true)?;
-        let parent_group = if self.in_forked_child { rustix::process::getpgrp().as_raw_pid() } else { 0 };
+        let parent_group = self.new_child_group();
         let pid = self.fork_evaluator(parent_group)?;
         if pid < 0 { return Err(ShellError::Io(std::io::Error::last_os_error())); }
         if pid == 0 {
             if self.enter_forked_child(&outputs).is_err() {
                 sys::exit_child(ExitStatus::FAILURE);
             }
-            self.traps.remove("EXIT");
-            let _saved = match self.setup_redirections(redirs) {
+            if self.opts.shared_process_group && self.detach_background().is_err() {
+                sys::exit_child(ExitStatus::FAILURE);
+            }
+            // The forked child is the subshell itself, so `$!` names the process that runs the body.
+            let (cmd, subshell_redirs) = match cmd {
+                Command::Subshell { body, redirs, .. } => (body.as_ref(), redirs.as_slice()),
+                _ => (cmd, [].as_slice()),
+            };
+            let _saved = match self.setup_redirections(redirs).and_then(|saved| Ok((saved, self.setup_redirections(subshell_redirs)?))) {
                 Ok(saved) => saved,
                 Err(error) => {
                     self.report_child_refusal(&error);
@@ -2545,6 +2652,7 @@ impl Shell {
                     sys::exit_child(ExitStatus::FAILURE);
                 }
             };
+            self.ev_exit = true;
             let status = match self.eval_command(cmd) {
                 Ok(status) | Err(ShellError::Exit(status)) => status,
                 Err(error) => {
@@ -2553,7 +2661,9 @@ impl Shell {
                     if matches!(error, ShellError::CallbackProcess { .. } | ShellError::CommandRefused { .. }) { ExitStatus::MISUSE } else { ExitStatus::FAILURE }
                 }
             };
-            sys::exit_child(status);
+            self.exit_status = status;
+            self.run_exit_trap();
+            sys::exit_child(self.exit_status);
         }
         self.relay_fork_outputs(pid, outputs, &[pid])?;
         self.last_bg_pid = Some(pid as u32);
@@ -2566,7 +2676,7 @@ impl Shell {
         let (read_end, write_end) = sys::pipe_owned()?;
         let flags = rustix::fs::fcntl_getfl(&read_end).map_err(std::io::Error::from)?;
         rustix::fs::fcntl_setfl(&read_end, flags | rustix::fs::OFlags::NONBLOCK).map_err(std::io::Error::from)?;
-        let parent_group = if self.in_forked_child { rustix::process::getpgrp().as_raw_pid() } else { 0 };
+        let parent_group = self.new_child_group();
         let pid = self.fork_evaluator(parent_group)?;
         if pid < 0 { return Err(ShellError::Io(std::io::Error::last_os_error())); }
         if pid == 0 {
@@ -2576,7 +2686,6 @@ impl Shell {
             }
             drop(read_end);
             drop(write_end);
-            self.traps.remove("EXIT");
             let status = match self.eval_in_command_substitution(cmd) {
                 Ok(status) | Err(ShellError::Exit(status)) => status,
                 Err(error) => {
@@ -2585,8 +2694,9 @@ impl Shell {
                     ExitStatus::MISUSE
                 }
             };
+            self.exit_status = status;
             self.run_exit_trap();
-            sys::exit_child(status);
+            sys::exit_child(self.exit_status);
         }
         drop(write_end);
         let pgid = if parent_group == 0 { pid } else { parent_group };
@@ -2611,7 +2721,7 @@ impl Shell {
                 Err(error) => break Err(ShellError::Io(error.into())),
             }
         };
-        if read_result.is_err() { self.terminate_group(pgid); }
+        if read_result.is_err() { self.terminate_child(pid, pgid); }
         let waited = self.wait_child(pid);
         read_result?;
         self.exit_status = waited?;
@@ -2664,7 +2774,7 @@ mod tests {
             shell.enter_forked_child(&[]).unwrap();
             crate::signal::install_handler(rustix::process::Signal::USR1).unwrap();
             rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::USR1).unwrap();
-            shell.run_pending_traps();
+            shell.run_pending_traps().unwrap();
             sys::exit_child(shell.exit_status);
         }
         let status = rustix::process::waitid(

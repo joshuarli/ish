@@ -1,5 +1,5 @@
 Prefix: ISH
-Next: 97
+Next: 98
 
 ## Accepted owner decisions
 
@@ -33,6 +33,15 @@ won't-do decisions.
 - **Effort:** L
 
 ## Won't do
+
+### ISH-97 · P3 · epsh omits listings and options that POSIX shells print
+
+- **Area:** epsh · builtins
+- **Where:** `crates/epsh/src/builtins.rs`
+- **Problem:** `set` without operands prints only exported variables, `export -p` and `readonly -p` print nothing, and `umask -S`, `alias` and `kill -l TERM` are missing. Found on 2026-12-22 while comparing epsh with BusyBox ash as Laputa's `/bin/sh`; no Laputa script depends on them today.
+- **Recommendation:** List every variable in `set` in a form the shell can read back, print the `export -p` and `readonly -p` declarations, and add `umask -S` and `kill -l NAME`. Decide whether `alias` belongs in a non-interactive shell before adding it. Acceptance: evaluating each listing restores the same variables, including values with quotes and newlines.
+- **Fix with:** none
+- **Effort:** S
 
 ### ISH-60 · P4 · Journaled retirement makes large flat EXDEV moves take minutes
 

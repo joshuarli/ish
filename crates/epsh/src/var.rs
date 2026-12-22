@@ -143,6 +143,11 @@ impl Variables {
             }
         }
 
+        let parent = rustix::process::getppid().map_or(0, rustix::process::Pid::as_raw_pid).to_string();
+        for (name, value) in [("PPID", parent.as_str()), ("OPTIND", "1")] {
+            vars.insert(name.into(), Var::new(Some(ShellBytes::from(value)), VarFlags::new()));
+        }
+
         if !vars.contains_key("IFS") {
             vars.insert(
                 "IFS".into(),

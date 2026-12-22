@@ -5300,22 +5300,22 @@ fn native_listing_and_standalone_cd_preserve_private_use_and_raw_path_bytes() {
     sh.run_command("cd \"$HOME\"");
 
     if raw_directory_created.get() {
-        let out = clean(&sh.run_command("l \"$HOME/$(printf '\\0200')\""));
+        let out = clean(&sh.run_command("l \"$HOME/$(printf '\\200')\""));
         assert!(out.contains("raw-byte-marker"), "{out}");
-        let out = clean(&sh.run_command("cd \"$HOME/$(printf '\\0200')\""));
+        let out = clean(&sh.run_command("cd \"$HOME/$(printf '\\200')\""));
         assert!(!out.contains("No such file"), "{out}");
         let out = clean(&sh.run_command("l"));
         assert!(out.contains("raw-byte-marker"), "{out}");
         sh.run_command("cd \"$HOME\"");
     } else {
-        let out = clean(&sh.run_command("cd \"$HOME/$(printf '\\0200')\""));
+        let out = clean(&sh.run_command("cd \"$HOME/$(printf '\\200')\""));
         assert!(out.contains("ish: cd:"), "{out}");
         let out = clean(&sh.run_command("l"));
         assert!(!out.contains("pua-collision-marker"), "{out}");
     }
 
     sh.run_command("HOME_ORIGINAL=\"$HOME\"");
-    sh.run_command("HOME=\"$HOME/$(printf '\\0200')\"");
+    sh.run_command("HOME=\"$HOME/$(printf '\\200')\"");
     if raw_directory_created.get() {
         sh.run_command("cd");
         let out = clean(&sh.run_command("l"));
@@ -5356,7 +5356,7 @@ fn prompt_identity_displays_unicode_and_replaces_only_invalid_display_bytes() {
     let out = clean(&sh.run_command("USER='\u{e080}'"));
     assert!(out.contains("\u{e080}@"), "{out}");
     assert!(!out.contains('\u{e000}'), "{out}");
-    let out = clean(&sh.run_command("USER=$(printf '\\0200')"));
+    let out = clean(&sh.run_command("USER=$(printf '\\200')"));
     assert!(out.contains("\u{fffd}@"), "{out}");
 }
 

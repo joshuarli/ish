@@ -130,6 +130,7 @@ fn main() {
     }
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     let mut shell = epsh::eval::Shell::new();
+    shell.opts_mut().shared_process_group = true;
     match parse_args(&args, &mut shell) {
         Ok(Input::Help) => { print_help(); return; }
         Ok(Input::Command(command, args)) => {

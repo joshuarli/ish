@@ -4,6 +4,7 @@ use rustix::process::Signal;
 
 const PENDING_SIGNAL_COUNT: usize = 64;
 
+static ANY_PENDING: AtomicBool = AtomicBool::new(false);
 static PENDING_SIGNALS: [AtomicBool; PENDING_SIGNAL_COUNT] =
     [const { AtomicBool::new(false) }; PENDING_SIGNAL_COUNT];
 
@@ -96,7 +97,20 @@ pub fn ignore_signal(sig: Signal) -> std::io::Result<()> {
     return darwin_sigaction(sig, 1, 0);
 }
 
+pub fn first_pending() -> Option<i32> {
+    if !ANY_PENDING.load(Ordering::Acquire) {
+        return None;
+    }
+    PENDING_SIGNALS
+        .iter()
+        .position(|pending| pending.load(Ordering::Relaxed))
+        .and_then(|signum| i32::try_from(signum).ok())
+}
+
 pub fn take_pending() -> Vec<&'static str> {
+    if !ANY_PENDING.swap(false, Ordering::Acquire) {
+        return Vec::new();
+    }
     PENDING_SIGNALS
         .iter()
         .enumerate()
@@ -116,6 +130,7 @@ extern "C" fn signal_handler(signum: i32) {
         && let Some(pending) = PENDING_SIGNALS.get(signum)
     {
         pending.store(true, Ordering::Relaxed);
+        ANY_PENDING.store(true, Ordering::Release);
     }
 }
 
