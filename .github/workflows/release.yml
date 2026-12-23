@@ -117,15 +117,31 @@ jobs:
       - name: Run macOS tests
         if: matrix.docker_platform == ''
         run: make test-release TARGET="${{ matrix.target }}"
-      - name: Save macOS release
+      - name: Check out the release bundle generator
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          repository: laputa-systems/stuff
+          ref: 1d425e541db9410fe9a786b269cb9aee2aebf44d
+          path: .work/release-notices
+      - name: Bundle macOS release
         if: matrix.docker_platform == ''
-        run: cp "target/${{ matrix.target }}/dist/ish" "ish-${{ matrix.target }}"
-      - name: Build and verify Linux releases
+        run: |
+          sh .work/release-notices/scripts/release-bundle --fetch
+          epoch=$(git log -1 --format=%ct)
+          sh .work/release-notices/scripts/release-bundle --repository joshuarli/ish \
+            --revision "$GITHUB_SHA" --epoch "$epoch" \
+            --package ish --target "${{ matrix.target }}" --std-features "" --output dist \
+            "ish-${{ matrix.target }}=target/${{ matrix.target }}/dist/ish"
+      - name: Build, verify and bundle Linux releases
         if: matrix.docker_platform != ''
         run: |
+          sh .work/release-notices/scripts/release-bundle --fetch
+          RELEASE_EPOCH=$(git log -1 --format=%ct)
+          export RELEASE_EPOCH
           docker run --rm --init \
             --platform "${{ matrix.docker_platform }}" \
-            -e CI \
+            -e CI -e GITHUB_SHA -e RELEASE_EPOCH \
             -v "$GITHUB_WORKSPACE:/ish" \
             -w /ish \
             ish-builder:${{ matrix.target }} \
@@ -133,17 +149,20 @@ jobs:
               make release TARGET=${{ matrix.target }}
               make verify-release TARGET=${{ matrix.target }}
               make test-release TARGET=${{ matrix.target }}
-              cp target/${{ matrix.target }}/dist/ish ish-${{ matrix.target }}-static
               make release NAME=epsh TARGET=${{ matrix.target }}
               make verify-release NAME=epsh TARGET=${{ matrix.target }}
-              cp target/${{ matrix.target }}/dist/epsh epsh-${{ matrix.target }}-static
+              for package in ish epsh; do
+                sh .work/release-notices/scripts/release-bundle --repository joshuarli/ish \
+                  --revision "$GITHUB_SHA" --epoch "$RELEASE_EPOCH" \
+                  --package "$package" --target ${{ matrix.target }} --std-features "" \
+                  --libc "$(clang -print-file-name=libc.a)" --output dist \
+                  "$package-${{ matrix.target }}-static=target/${{ matrix.target }}/dist/$package"
+              done
             '
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: ish-${{ matrix.target }}
-          path: |
-            ish-*
-            epsh-*
+          path: dist
 
   release:
     name: Create pre-release
@@ -235,21 +254,24 @@ jobs:
             "$expected_x86:ish-x86_64-unknown-linux-musl"; do
             expected=${spec%%:*}
             artifact=${spec#*:}
-            actual=$(find "dist/$artifact" -type f -print | sed 's|.*/||' | LC_ALL=C sort)
+            actual=$(find "dist/$artifact" -mindepth 1 -maxdepth 1 -type d -print | sed 's|.*/||' | LC_ALL=C sort)
             if [[ "$actual" != "$expected" ]]; then
-              echo "Unexpected files in artifact $artifact:" >&2
+              echo "Unexpected bundles in artifact $artifact:" >&2
               printf '%s\n' "$actual" >&2
               exit 1
             fi
           done
           mkdir dist/archives
-          for file in \
+          # Artifacts lose the executable bit.
+          for bundle in \
             dist/ish-aarch64-apple-darwin/ish-aarch64-apple-darwin \
             dist/ish-aarch64-unknown-linux-musl/ish-aarch64-unknown-linux-musl-static \
             dist/ish-aarch64-unknown-linux-musl/epsh-aarch64-unknown-linux-musl-static \
             dist/ish-x86_64-unknown-linux-musl/ish-x86_64-unknown-linux-musl-static \
             dist/ish-x86_64-unknown-linux-musl/epsh-x86_64-unknown-linux-musl-static; do
-            tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=0755 -cJf "dist/archives/$(basename "$file").tar.xz" -C "$(dirname "$file")" "$(basename "$file")"
+            name=$(basename "$bundle")
+            chmod +x "$bundle/$name"
+            (cd "$bundle" && tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' -cJf "$GITHUB_WORKSPACE/dist/archives/$name.tar.xz" -- *)
           done
           cd dist/archives
           sha256sum *.tar.xz | LC_ALL=C sort -k2 > SHA256SUMS

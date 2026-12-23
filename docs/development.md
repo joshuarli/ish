@@ -46,6 +46,10 @@ POSIX shell instead of `ish`; each Linux release also ships it as
 `epsh-<target>-static.tar.xz`, so embedders that need `sh -c COMMAND NAME ARG...`
 (for example `ulimit` wrappers) take it from the release rather than building it.
 
+Each archive holds the binary, `LICENSE`, `THIRD-PARTY-NOTICES.txt` and an SPDX SBOM.
+Stuff's [release bundle](https://github.com/laputa-systems/stuff/blob/main/docs/licensing.md#the-release-bundle)
+writes the last two and stops the release when a linked crate has no licence text.
+
 Releases include a `SHA256SUMS` asset alongside the archives. Verify an archive
 after downloading it:
 
