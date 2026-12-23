@@ -23,7 +23,7 @@ Host recorded: macOS 27.2 (`Darwin ... arm64`), `xterm-256color` session, tmux 3
 | Program status (OSC 7501) | covered | `osc7501_marks_prompt_idle_and_command_working`, `osc7501_cancelled_and_refused_input_stays_idle_without_working`, `osc7501_redirected_output_keeps_marker_off_command_file` |
 | Program resume token (OSC 7577) | covered (bounded) | `osc7577_token_passes_to_children_without_reporting` checks inherited token delivery to interactive and `-c` children and that ish emits no OSC 7577 reports; terminal-side resume is outside ish |
 | OSC 7/52 behavior | covered (bounded) | `osc7_working_directory_emitted_to_interactive_terminal`; `osc52_copy_scrollback_emits_base64_session_log` asserts raw OSC 52 clipboard output with the session-log payload |
-| Login-shell command mode | covered | `login_shell` tests; `command_mode_emits_no_osc_markers` |
+| Login-shell command mode | covered | `login_shell` tests; `command_mode_emits_no_osc_markers`; `command_mode_child_follows_a_resize_and_reads_the_terminal` |
 
 ## Native/manual observations
 
