@@ -16,7 +16,7 @@ const SHELL_OPTIONS: &[ShellOption] = &[
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode { Command, Stdin, Enable, Disable, Help }
+enum Mode { Command, Stdin, Login, Enable, Disable, Help }
 
 struct CliOption {
     names: &'static [&'static str],
@@ -28,6 +28,7 @@ struct CliOption {
 const CLI_OPTIONS: &[CliOption] = &[
     CliOption { names: &["-c"], value: Some("COMMAND"), description: "execute COMMAND; following arguments become $0, $1, ...", mode: Mode::Command },
     CliOption { names: &["-s"], value: None, description: "read standard input; remaining arguments are ignored", mode: Mode::Stdin },
+    CliOption { names: &["-l"], value: None, description: "accept a login-shell request; no startup file is read", mode: Mode::Login },
     CliOption { names: &["-o"], value: Some("OPTION"), description: "enable a shell option", mode: Mode::Enable },
     CliOption { names: &["+o"], value: Some("OPTION"), description: "disable a shell option", mode: Mode::Disable },
     CliOption { names: &["-h", "--help"], value: None, description: "show this help and exit", mode: Mode::Help },
@@ -37,6 +38,7 @@ const EXAMPLES: &[&[&str]] = &[
     &["-c", "echo hello"],
     &["script.sh", "argument"],
     &["-s"],
+    &["-lc", "echo hello"],
     &["-o", "pipefail", "-c", "true"],
 ];
 
@@ -61,7 +63,7 @@ fn print_help() {
         let short = option.short.map(|ch| format!("-{ch}, ")).unwrap_or_default();
         println!("  {short}{} — {}", option.name, option.description);
     }
-    println!("\nShort shell options may be combined. SCRIPT and following arguments become $0, $1, ... .");
+    println!("\nShort options other than -o and -h may be combined, as in -lc COMMAND. SCRIPT and following arguments become $0, $1, ... .");
     println!("\nExamples:");
     for argv in EXAMPLES {
         print!("  epsh");
@@ -81,12 +83,7 @@ fn parse_args<'a>(args: &'a [std::ffi::OsString], shell: &mut epsh::eval::Shell)
         let arg = epsh::shell_bytes::ShellBytes::from_os_str(args[i].as_os_str()).to_shell_string();
         let mode = CLI_OPTIONS.iter().find(|option| option.names.contains(&arg.as_str())).map(|option| option.mode);
         if mode == Some(Mode::Help) { return Ok(Input::Help); }
-        if mode == Some(Mode::Command) {
-            if i + 1 >= args.len() { return Err("epsh: -c requires an argument".into()); }
-            return Ok(Input::Command(&args[i + 1], &args[i + 2..]));
-        } else if mode == Some(Mode::Stdin) {
-            return Ok(Input::Stdin);
-        } else if matches!(mode, Some(Mode::Enable | Mode::Disable)) && i + 1 < args.len() {
+        if matches!(mode, Some(Mode::Enable | Mode::Disable)) && i + 1 < args.len() {
             let enable = mode == Some(Mode::Enable);
             i += 1;
             let opt = epsh::shell_bytes::ShellBytes::from_os_str(args[i].as_os_str()).to_shell_string();
@@ -94,11 +91,25 @@ fn parse_args<'a>(args: &'a [std::ffi::OsString], shell: &mut epsh::eval::Shell)
             set_option(shell, &opt, enable);
             i += 1;
         } else if arg.starts_with('-') && arg.len() > 1 {
+            let mut source = None;
             for ch in arg[1..].chars() {
-                let option = SHELL_OPTIONS.iter().find(|option| option.short == Some(ch)).ok_or_else(|| format!("epsh: unknown option: -{ch}"))?;
-                set_option(shell, option.name, true);
+                let name = format!("-{ch}");
+                match CLI_OPTIONS.iter().find(|option| option.names.contains(&name.as_str())).map(|option| option.mode) {
+                    Some(mode @ (Mode::Command | Mode::Stdin)) => source = Some(mode),
+                    Some(Mode::Login) => {}
+                    _ => {
+                        let option = SHELL_OPTIONS.iter().find(|option| option.short == Some(ch)).ok_or_else(|| format!("epsh: unknown option: {name}"))?;
+                        set_option(shell, option.name, true);
+                    }
+                }
             }
             i += 1;
+            match source {
+                Some(Mode::Command) if i < args.len() => return Ok(Input::Command(&args[i], &args[i + 1..])),
+                Some(Mode::Command) => return Err("epsh: -c requires an argument".into()),
+                Some(_) => return Ok(Input::Stdin),
+                None => {}
+            }
         } else {
             return Ok(Input::Script(&args[i..]));
         }
@@ -118,6 +129,32 @@ fn set_option(shell: &mut epsh::eval::Shell, name: &str, enable: bool) {
     }
 }
 
+/// The value POSIX has `sh` give PWD at startup: the inherited one when it is an
+/// absolute path to the current directory without `.` or `..` components, and
+/// the physical path of the current directory otherwise.
+fn startup_pwd(inherited: Option<&std::ffi::OsStr>, physical: &std::path::Path) -> std::ffi::OsString {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+    if let Some(value) = inherited {
+        let bytes = value.as_bytes();
+        let plain = bytes.starts_with(b"/") && !bytes.split(|&byte| byte == b'/').any(|part| part == b"." || part == b"..");
+        if plain
+            && let (Ok(named), Ok(current)) = (std::fs::metadata(value), std::fs::metadata("."))
+            && (named.dev(), named.ino()) == (current.dev(), current.ino())
+        {
+            return value.to_owned();
+        }
+    }
+    physical.as_os_str().to_owned()
+}
+
+fn initialize_pwd(shell: &mut epsh::eval::Shell) {
+    let Ok(physical) = std::env::current_dir() else { return };
+    let pwd = startup_pwd(std::env::var_os("PWD").as_deref(), &physical);
+    shell.vars_mut().set_bytes("PWD", epsh::shell_bytes::ShellBytes::from_os_str(&pwd)).expect("PWD is writable at startup");
+    shell.vars_mut().export("PWD");
+}
+
 fn main() {
     // The Rust runtime ignores SIGPIPE before main, and exec preserves ignored
     // dispositions, so children such as `yes` in `yes | head -1` would report
@@ -131,6 +168,7 @@ fn main() {
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     let mut shell = epsh::eval::Shell::new();
     shell.opts_mut().shared_process_group = true;
+    initialize_pwd(&mut shell);
     match parse_args(&args, &mut shell) {
         Ok(Input::Help) => { print_help(); return; }
         Ok(Input::Command(command, args)) => {
