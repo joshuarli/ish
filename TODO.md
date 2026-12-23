@@ -1,5 +1,5 @@
 Prefix: ISH
-Next: 98
+Next: 99
 
 ## Accepted owner decisions
 
@@ -43,6 +43,15 @@ won't-do decisions.
 - **Fix with:** none
 - **Effort:** S
 
+### ISH-98 · P3 · fdu can delete a file that another process has open
+
+- **Area:** fdu · deletion
+- **Where:** `checked_unlink` and `Deletion` in crates/fdu-delete/src/posix.rs; crates/fdu-delete/src/idle.rs
+- **Problem:** The fast deletion path unlinks a file without checking for open descriptors. On an open file the space stays in use until the last holder closes it, and a build or database that is still running loses its file. fdu says nothing about either.
+- **Recommendation:** macOS 27 documents `AT_NODELETEBUSY` (0x4000) for `unlinkat`: it fails with EBUSY when the file has an open descriptor. Try it on the final unlink of regular files, report such files as kept because they are in use, and count them apart from errors. Measure the fast path before and after with crates/fdu-delete/examples/fast_bench.rs, and keep the change only if there is no measurable cost. Fall back to the current call when an older macOS rejects the flag. Linux has no equivalent, so its behavior stays and the docs say so. Do not add an lsof scan. Needs a macOS 27 host with free capacity.
+- **Fix with:** none
+- **Effort:** S
+
 ### ISH-60 · P4 · Journaled retirement makes large flat EXDEV moves take minutes
 
 - **Area:** Filesystem
@@ -70,3 +79,4 @@ won't-do decisions.
 - **Fix with:** none
 - **Effort:** M
 - **Design:** [Nested denv restoration](docs/rfc/ISH-89-nested-denv-restoration.md).
+
