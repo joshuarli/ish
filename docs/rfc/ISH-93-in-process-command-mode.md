@@ -42,6 +42,8 @@ redirections. No subprocess is needed.
    the default executor. Restore the default SIGPIPE disposition first: the
    Rust runtime ignores it, and forked pipeline stages would pass that on, so
    `yes | head -n 1` would print `Broken pipe` where `/bin/sh` stays quiet.
+   Keep children in ish's own process group, which holds the terminal under
+   `ssh -t`, so they receive its resize and interrupt signals and can read it.
 5. Leave `dispatch::plan()` alone. The interactive gate still refuses control
    flow and functions. Command mode uses epsh directly and accepts full epsh
    syntax.

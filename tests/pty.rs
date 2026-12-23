@@ -5631,6 +5631,20 @@ fn command_mode_emits_no_osc_markers() {
 }
 
 #[test]
+fn command_mode_child_follows_a_resize_and_reads_the_terminal() {
+    let sh = PtyShell::spawn_under_sh(
+        r#"export PROBE='trap "resized=1" WINCH; printf "ready$ "; n=0
+while [ -z "$resized" ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done
+echo "resized=$resized size=$(stty size)"; read -r line; echo "read=$line"'
+exec "$1" -c '/bin/sh -c "$PROBE"'"#,
+    );
+    sh.resize(30, 100);
+    sh.wait_for("resized=1 size=30 100", CONDITION_TIMEOUT_MS);
+    sh.type_str("typed\n");
+    sh.wait_for("read=typed", CONDITION_TIMEOUT_MS);
+}
+
+#[test]
 fn osc7_working_directory_emitted_to_interactive_terminal() {
     let sh = PtyShell::spawn();
     let _ = sh.run_command("true");

@@ -122,6 +122,7 @@ fn run_command(command: &OsStr) -> ! {
     };
     let mut shell = epsh::eval::Shell::new();
     shell.set_args_bytes(&[ShellBytes::from("ish")]);
+    shell.opts_mut().shared_process_group = true;
     std::process::exit(shell.run_program(&program).code());
 }
 
