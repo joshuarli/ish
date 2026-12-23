@@ -173,16 +173,19 @@ fn the_shell_starts_with_its_parent_pid_and_getopts_index() {
 #[test]
 fn a_signal_to_the_shells_group_reaches_every_child() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_epsh"))
-        .args(["-c", "sleep 30 & sleep 30 | cat & (echo ready; sleep 30)"])
+        .args(["-c", "/bin/sh -c \"$0\" & /bin/sh -c \"$0\" | cat & (/bin/sh -c \"$0\"; true)", "echo ready; exec sleep 30"])
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
     let mut output = BufReader::new(child.stdout.take().unwrap());
-    let mut line = String::new();
-    output.read_line(&mut line).unwrap();
-    assert_eq!(line, "ready\n");
+    // macOS can leave out a process that is being forked while its group is signaled.
+    for _ in 0..3 {
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        assert_eq!(line, "ready\n");
+    }
     let started = Instant::now();
     let group = rustix::process::Pid::from_child(&child);
     rustix::process::kill_process_group(group, rustix::process::Signal::TERM).unwrap();
