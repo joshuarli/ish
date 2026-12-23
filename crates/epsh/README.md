@@ -195,7 +195,11 @@ Run a command string, script file, or input from standard input:
 Short options can be combined: -e exits on an eligible failure, -u errors on
 unset variables, -x traces commands, -f disables pathname expansion, and -n
 parses without executing. The -o and +o forms enable and disable pipefail,
-errexit, nounset, xtrace, noglob, and noexec. Running epsh without arguments
+errexit, nounset, xtrace, noglob, and noexec. The -l option accepts a login-shell
+request, so `epsh -lc COMMAND` works; epsh reads no startup file. At startup the
+runner sets and exports PWD. It keeps an inherited value that is an absolute path
+to the current directory without `.` or `..` components, and otherwise uses the
+physical path. Running epsh without arguments
 from a terminal prints usage. Use `epsh -h` or `epsh --help` for the complete runner reference and examples.
 
 ## Scope and help
