@@ -122,7 +122,7 @@ jobs:
         with:
           persist-credentials: false
           repository: laputa-systems/stuff
-          ref: 1d425e541db9410fe9a786b269cb9aee2aebf44d
+          ref: 78732b9712c8c44d01e688b9e81a826f124b8c62
           path: .work/release-notices
       - name: Bundle macOS release
         if: matrix.docker_platform == ''
