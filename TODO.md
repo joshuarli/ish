@@ -1,5 +1,5 @@
 Prefix: ISH
-Next: 99
+Next: 100
 
 ## Accepted owner decisions
 
@@ -31,6 +31,15 @@ won't-do decisions.
 - **Recommendation:** Establish a matched APFS baseline independently. Prototype on Linux a bounded, versioned, guarded per-parent batch record for `fdu`, containing the same observations and capture names; validate it before capturing anything. Preserve existing root, mount, exclusion and captured-object identity checks, private capture, no-replace restore, cancellation and accurate partial outcomes. Keep `cp`/`mv` unchanged. Treat any relaxation of ISH-32's durability contract as a separate owner decision, not an optimization flag. Keep old readers and fail closed on ambiguity. Require disposable process-interruption/recovery controls and paired native benchmarks before changing the default.
 - **Fix with:** none
 - **Effort:** L
+
+### ISH-99 · P3 · A macOS epsh child can miss a signal sent to its group while it starts
+
+- **Area:** epsh · tests
+- **Where:** `crates/epsh/tests/posix_shell.rs` (`a_signal_to_the_shells_group_reaches_every_child`)
+- **Problem:** On an Apple silicon Mac the test failed in 1 of 3 runs at `d01404d`: a `sleep 30` outlived the SIGTERM sent to the shell's process group. The test sends it as soon as the subshell prints `ready`, which can be while that subshell starts its `sleep`. The cause is not established; epsh could lose the signal, or the macOS kernel could miss a process that is being forked.
+- **Recommendation:** Repeat the same script under `/bin/sh` and `dash` on macOS. If they also lose the signal, let the test wait until every child has started. If they do not, find where epsh drops it between fork and exec.
+- **Fix with:** none
+- **Effort:** S
 
 ## Won't do
 
