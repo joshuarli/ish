@@ -32,15 +32,6 @@ won't-do decisions.
 - **Fix with:** none
 - **Effort:** L
 
-### ISH-99 · P3 · A macOS epsh child can miss a signal sent to its group while it starts
-
-- **Area:** epsh · tests
-- **Where:** `crates/epsh/tests/posix_shell.rs` (`a_signal_to_the_shells_group_reaches_every_child`)
-- **Problem:** On an Apple silicon Mac the test failed in 1 of 3 runs at `d01404d`: a `sleep 30` outlived the SIGTERM sent to the shell's process group. The test sends it as soon as the subshell prints `ready`, which can be while that subshell starts its `sleep`. The cause is not established; epsh could lose the signal, or the macOS kernel could miss a process that is being forked.
-- **Recommendation:** Repeat the same script under `/bin/sh` and `dash` on macOS. If they also lose the signal, let the test wait until every child has started. If they do not, find where epsh drops it between fork and exec.
-- **Fix with:** none
-- **Effort:** S
-
 ## Won't do
 
 ### ISH-97 · P3 · epsh omits listings and options that POSIX shells print
