@@ -38,12 +38,12 @@ jobs:
           persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show active-toolchain
-      - uses: laputa-systems/buildlib/setup@v0.16.1
+      - uses: laputa-systems/buildlib/setup@v0.17.0
         with:
           tools: kache
           lock: .github/tools.lock.json
       - id: repomod-kache
-        uses: laputa-systems/buildlib/kache-restore@v0.16.1
+        uses: laputa-systems/buildlib/kache-restore@v0.17.0
         with:
           target: native
       - name: Lint
@@ -52,7 +52,7 @@ jobs:
           cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace --lib --tests --no-fail-fast
-      - uses: laputa-systems/buildlib/kache-save@v0.16.1
+      - uses: laputa-systems/buildlib/kache-save@v0.17.0
         with:
           key: ${{ steps.repomod-kache.outputs.key }}
           cache-hit: ${{ steps.repomod-kache.outputs.cache-hit }}
@@ -93,19 +93,19 @@ jobs:
           tags: ish-builder:${{ matrix.target }}
           cache-from: type=gha,scope=ish-${{ matrix.target }}
       - name: Install pinned kache
-        uses: laputa-systems/buildlib/setup@v0.16.1
+        uses: laputa-systems/buildlib/setup@v0.17.0
         with:
           tools: kache
           lock: .github/tools.lock.json
       - id: repomod-kache
-        uses: laputa-systems/buildlib/kache-restore@v0.16.1
+        uses: laputa-systems/buildlib/kache-restore@v0.17.0
         with:
           target: native-${{ matrix.target }}
       - name: Create kache cache directory
         run: mkdir -p "$KACHE_CACHE_DIR"
       - name: Lint and test in image
         run: make test-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}"
-      - uses: laputa-systems/buildlib/kache-save@v0.16.1
+      - uses: laputa-systems/buildlib/kache-save@v0.17.0
         with:
           key: ${{ steps.repomod-kache.outputs.key }}
           cache-hit: ${{ steps.repomod-kache.outputs.cache-hit }}
@@ -132,19 +132,19 @@ jobs:
           test: "false"
       - name: Install Rust toolchain
         run: rustup show active-toolchain
-      - uses: laputa-systems/buildlib/setup@v0.16.1
+      - uses: laputa-systems/buildlib/setup@v0.17.0
         with:
           tools: kache
           lock: .github/tools.lock.json
       - id: repomod-kache
-        uses: laputa-systems/buildlib/kache-restore@v0.16.1
+        uses: laputa-systems/buildlib/kache-restore@v0.17.0
         with:
           target: native
       - name: Verify Lean models and Rust bridge
         run: make verify
       - name: Verify extracted Rust shift-count refinement
         run: make verify-refinement
-      - uses: laputa-systems/buildlib/kache-save@v0.16.1
+      - uses: laputa-systems/buildlib/kache-save@v0.17.0
         with:
           key: ${{ steps.repomod-kache.outputs.key }}
           cache-hit: ${{ steps.repomod-kache.outputs.cache-hit }}
