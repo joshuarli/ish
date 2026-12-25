@@ -81,7 +81,8 @@ The RFC includes its validation and rollback requirements.
 
 `ish --version` prints the package version and, when built from a Git
 checkout, the first 12 hex digits of the checked-out commit, as in
-`ish 0.0.0 (9098b8183fbf)`. `build.rs` reads `.git` directly instead of
+`ish 0.0.0 (9098b8183fbf)`. `epsh --version` has the same form. On a terminal, both add
+the maintainer footer; redirected output is the version line alone. `build.rs` reads `.git` directly instead of
 running `git`, so container builds whose `git` rejects the checkout owner
 still embed it. A build from a source tree without `.git` prints only the
 version. Uncommitted changes are not marked.
