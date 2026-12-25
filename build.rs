@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 
 fn main() {
     let manifest_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
-    let dot_git = manifest_dir.join(".git");
+    let checkout = if std::env::var_os("CARGO_PKG_NAME").is_some_and(|name| name == "epsh") { manifest_dir.join("../..") } else { manifest_dir };
+    let dot_git = checkout.join(".git");
     println!("cargo:rerun-if-changed=build.rs");
     if dot_git.is_file() {
         println!("cargo:rerun-if-changed={}", dot_git.display());
