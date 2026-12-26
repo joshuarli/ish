@@ -173,10 +173,10 @@ name = "epsh"
 version = "0.0.9"
 dependencies = [
  "laputa-ptytest",
- "laputa-rustix",
  "libc",
  "regex-lite",
  "rustc-hash",
+ "rustix",
  "tempfile",
 ]
 
