@@ -31,7 +31,6 @@ pub(crate) fn file_size(stat: &Stat, apparent: bool) -> io::Result<u64> {
     }
 }
 
-#[allow(clippy::useless_conversion)]
 fn modified_time(stat: &Stat) -> io::Result<ModifiedTime> {
     let seconds = i64::try_from(stat.st_mtime).map_err(|_| invalid("modification time is outside the supported range"))?;
     Ok(ModifiedTime::from_unix_seconds(seconds).unwrap_or_default())

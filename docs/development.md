@@ -20,7 +20,7 @@ links host builds with the same policy as `test`.
 
 ```sh
 cargo check --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+cargo check --workspace --all-targets
 cargo test --workspace --lib --tests --no-fail-fast
 ```
 
@@ -35,7 +35,7 @@ concurrent rebuild, which a re-run clears.
 Use a named crate, test target, or test filter during iteration. See
 [PTY tests](ptytest.md), [epsh testing](../crates/epsh/docs/testing.md), and
 [filesystem testing](filesystem-testing.md) for focused commands.
-`make check` runs workspace Clippy, Rust tests, and `make verify`.
+`make check` runs a workspace `cargo check`, Rust tests, and `make verify`.
 [The formal guide](../formal/README.md) covers semantic checks and refinement.
 
 `make release` builds the release binary. Linux targets produce static musl

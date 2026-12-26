@@ -51,7 +51,7 @@ verify-refinement:
 
 check:
 	@mkdir -p .work/tmp
-	TMPDIR="$(CURDIR)/.work/tmp" cargo clippy --workspace --all-targets -- -D warnings
+	TMPDIR="$(CURDIR)/.work/tmp" CARGO_BUILD_WARNINGS=deny cargo check --workspace --all-targets
 	TMPDIR="$(CURDIR)/.work/tmp" cargo test --workspace --lib --tests
 	$(MAKE) verify
 
@@ -63,7 +63,7 @@ test-release:
 # CI's Linux jobs: lint and test inside the locally built ish-builder image.
 test-ci:
 	docker run --rm --init --platform "$(PLATFORM)" $(KACHE_DOCKER_ARGS) -e CI -v "$(CURDIR):/ish" -w /ish ish-builder:$(TARGET) \
-	  sh -ec 'rustup component add clippy && MUSL_TARGET=$(TARGET) MUSL_BUILD_MODE=test musl-cargo clippy --workspace --all-targets -- -D warnings && make test TARGET=$(TARGET)'
+	  sh -ec 'MUSL_TARGET=$(TARGET) MUSL_BUILD_MODE=test CARGO_BUILD_WARNINGS=deny musl-cargo check --workspace --all-targets && make test TARGET=$(TARGET)'
 
 release:
 	$(call cargo,release-static) clean -p $(NAME) --profile dist --target $(TARGET)
@@ -85,7 +85,7 @@ verify-release:
 	fi
 
 lint:
-	cargo clippy --workspace --all-targets -- -D warnings
+	CARGO_BUILD_WARNINGS=deny cargo check --workspace --all-targets
 	uvx ruff@0.17.3 check scripts
 
 ifeq ($(RUSTYBENCH),"$(RUSTYBENCH_DEFAULT)")

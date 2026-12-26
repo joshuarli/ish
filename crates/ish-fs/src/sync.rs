@@ -1067,7 +1067,6 @@ impl SyncSession<'_> {
                 match rustix::fs::statat(fd.as_fd(), &name, AtFlags::SYMLINK_NOFOLLOW) {
                     Ok(st) => {
                         let is_file = FileType::from_raw_mode(st.st_mode) == FileType::RegularFile;
-                        #[allow(clippy::unnecessary_cast)]
                         (
                             is_file,
                             st.st_size as u64,
@@ -1139,7 +1138,6 @@ impl SyncSession<'_> {
                     rustix::fs::statat(fd.as_fd(), &name, AtFlags::SYMLINK_NOFOLLOW).ok()
                 });
 
-                #[allow(clippy::unnecessary_cast)]
                 let skipped = if let Some(ref dst_st) = dst_stat
                     && FileType::from_raw_mode(dst_st.st_mode) == FileType::RegularFile
                     && dst_st.st_size as u64 == size
