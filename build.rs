@@ -1,3 +1,7 @@
+// On aarch64 musl rustc passes `-no-pie` to clang, which reports it unused. `CARGO_BUILD_WARNINGS=deny`
+// would fail the lint on that linker output; `-D warnings` never covered it.
+#![allow(linker_messages)]
+
 use std::path::{Path, PathBuf};
 
 fn main() {
