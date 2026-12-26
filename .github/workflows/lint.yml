@@ -33,7 +33,7 @@ jobs:
         with:
           tools: cpython kache
           lock: .github/tools.lock.json
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: 0.13.5
       - id: repomod-kache
