@@ -1,9 +1,16 @@
+// On aarch64 musl rustc passes `-no-pie` to clang, which reports it unused. `CARGO_BUILD_WARNINGS=deny`
+// would fail the lint on that linker output; `-D warnings` never covered it.
+#![allow(linker_messages)]
+
 use std::path::{Path, PathBuf};
 
 fn main() {
     let manifest_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
-    let dot_git = manifest_dir.join(".git");
-    println!("cargo:rerun-if-changed=build.rs");
+    let epsh = std::env::var_os("CARGO_PKG_NAME").is_some_and(|name| name == "epsh");
+    let script = if epsh { manifest_dir.join("build.rs") } else { manifest_dir.join("crates/epsh/build.rs") };
+    let checkout = if epsh { manifest_dir.join("../..") } else { manifest_dir };
+    let dot_git = checkout.join(".git");
+    println!("cargo:rerun-if-changed={}", script.display());
     if dot_git.is_file() {
         println!("cargo:rerun-if-changed={}", dot_git.display());
     }

@@ -281,7 +281,6 @@ impl Tree {
     }
 
     
-    #[allow(clippy::too_many_arguments)]
     pub fn append(
         &mut self,
         parent: NodeId,

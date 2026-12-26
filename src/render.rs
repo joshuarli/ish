@@ -728,7 +728,6 @@ fn write_completion_name(
     written
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn render_history_pager(
     tw: &mut TermWriter,
     query: &str,
@@ -755,7 +754,6 @@ pub fn render_history_pager(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn render_history_pager_cached(
     tw: &mut TermWriter,
     query: &str,

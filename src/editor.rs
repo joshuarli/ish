@@ -697,7 +697,6 @@ fn render_prompt_region(
     render::render_line(tw, p, pdl, line, shell.cols, region, &opts)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_active_mode(
     tw: &mut TermWriter,
     mode: &Mode,
@@ -1219,7 +1218,6 @@ fn parse_completion_word(raw_word: &str, in_single: bool, in_double: bool) -> (S
     (unescape_outside_single(raw_word), false)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn start_completion(
     line: &LineBuffer,
     term_cols: u16,

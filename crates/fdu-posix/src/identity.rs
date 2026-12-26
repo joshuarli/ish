@@ -47,7 +47,6 @@ pub fn retry<T>(operation: impl FnMut() -> rustix::io::Result<T>) -> io::Result<
     retry_errno(operation).map_err(Into::into)
 }
 
-#[allow(clippy::useless_conversion)]
 pub fn identity(metadata: &Stat) -> io::Result<FileIdentity> {
     Ok(FileIdentity {
         device: u64::try_from(metadata.st_dev).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid device number"))?,
@@ -55,7 +54,6 @@ pub fn identity(metadata: &Stat) -> io::Result<FileIdentity> {
     })
 }
 
-#[allow(clippy::unnecessary_fallible_conversions, clippy::useless_conversion)]
 pub fn link_count(metadata: &Stat) -> io::Result<u64> {
     u64::try_from(metadata.st_nlink).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid link count"))
 }

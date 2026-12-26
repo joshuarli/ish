@@ -1,4 +1,4 @@
-use std::io::Read;
+use std::io::{IsTerminal, Read};
 
 struct ShellOption {
     short: Option<char>,
@@ -16,7 +16,7 @@ const SHELL_OPTIONS: &[ShellOption] = &[
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode { Command, Stdin, Login, Enable, Disable, Help }
+enum Mode { Command, Stdin, Login, Enable, Disable, Version, Help }
 
 struct CliOption {
     names: &'static [&'static str],
@@ -31,6 +31,7 @@ const CLI_OPTIONS: &[CliOption] = &[
     CliOption { names: &["-l"], value: None, description: "accept a login-shell request; no startup file is read", mode: Mode::Login },
     CliOption { names: &["-o"], value: Some("OPTION"), description: "enable a shell option", mode: Mode::Enable },
     CliOption { names: &["+o"], value: Some("OPTION"), description: "disable a shell option", mode: Mode::Disable },
+    CliOption { names: &["-V", "--version"], value: None, description: "show the version and exit", mode: Mode::Version },
     CliOption { names: &["-h", "--help"], value: None, description: "show this help and exit", mode: Mode::Help },
 ];
 
@@ -49,6 +50,14 @@ If this tool blocks the task, you may fix, test, open and merge a PR under Joshu
 standing instructions. Release only when needed to deliver the verified fix.
 Procedure: https://github.com/joshuarli/usr/blob/main/dotfiles/base/.agents/instructions/owned-tools.md";
 
+fn print_version() {
+    match option_env!("ISH_REVISION") {
+        Some(revision) => println!("epsh {} ({revision})", env!("CARGO_PKG_VERSION")),
+        None => println!("epsh {}", env!("CARGO_PKG_VERSION")),
+    }
+    if std::io::stdout().is_terminal() { println!("{FOOTER}"); }
+}
+
 fn print_help() {
     println!("epsh — embeddable POSIX shell\n");
     println!("usage: epsh [OPTIONS] [-c COMMAND [ARG...] | -s | SCRIPT [ARG...]]\n");
@@ -63,7 +72,7 @@ fn print_help() {
         let short = option.short.map(|ch| format!("-{ch}, ")).unwrap_or_default();
         println!("  {short}{} — {}", option.name, option.description);
     }
-    println!("\nShort options other than -o and -h may be combined, as in -lc COMMAND. SCRIPT and following arguments become $0, $1, ... .");
+    println!("\nShort options other than -o, -V and -h may be combined, as in -lc COMMAND. SCRIPT and following arguments become $0, $1, ... .");
     println!("\nExamples:");
     for argv in EXAMPLES {
         print!("  epsh");
@@ -75,7 +84,7 @@ fn print_help() {
     println!("\n{FOOTER}");
 }
 
-enum Input<'a> { Command(&'a std::ffi::OsStr, &'a [std::ffi::OsString]), Script(&'a [std::ffi::OsString]), Stdin, Help }
+enum Input<'a> { Command(&'a std::ffi::OsStr, &'a [std::ffi::OsString]), Script(&'a [std::ffi::OsString]), Stdin, Version, Help }
 
 fn parse_args<'a>(args: &'a [std::ffi::OsString], shell: &mut epsh::eval::Shell) -> Result<Input<'a>, String> {
     let mut i = 1;
@@ -83,6 +92,7 @@ fn parse_args<'a>(args: &'a [std::ffi::OsString], shell: &mut epsh::eval::Shell)
         let arg = epsh::shell_bytes::ShellBytes::from_os_str(args[i].as_os_str()).to_shell_string();
         let mode = CLI_OPTIONS.iter().find(|option| option.names.contains(&arg.as_str())).map(|option| option.mode);
         if mode == Some(Mode::Help) { return Ok(Input::Help); }
+        if mode == Some(Mode::Version) { return Ok(Input::Version); }
         if matches!(mode, Some(Mode::Enable | Mode::Disable)) && i + 1 < args.len() {
             let enable = mode == Some(Mode::Enable);
             i += 1;
@@ -171,6 +181,7 @@ fn main() {
     initialize_pwd(&mut shell);
     match parse_args(&args, &mut shell) {
         Ok(Input::Help) => { print_help(); return; }
+        Ok(Input::Version) => { print_version(); return; }
         Ok(Input::Command(command, args)) => {
             let shell_args: Vec<_> = args.iter().map(|s| epsh::shell_bytes::ShellBytes::from_os_str(s.as_os_str())).collect();
             if !shell_args.is_empty() { shell.set_args_bytes(&shell_args); }

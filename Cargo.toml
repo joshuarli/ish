@@ -3,6 +3,7 @@ name = "ish"
 version = "0.0.0"
 edition = "2024"
 license = "MIT"
+build = "crates/epsh/build.rs"
 
 [workspace]
 exclude = ["vendor/fz"]

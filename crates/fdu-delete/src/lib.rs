@@ -1141,7 +1141,6 @@ mod posix {
                             Some("entry changed immediately before removal".to_owned()),
                         );
                     }
-                    #[allow(clippy::unnecessary_cast)]
                     if let Some(mtime) = fdu_core::ModifiedTime::from_unix_seconds(latest.st_mtime as i64) {
                         if record.modified_time().unix_seconds().is_some() && mtime != record.modified_time() {
                             return (
@@ -1261,7 +1260,6 @@ mod posix {
             let root_id = tree.root();
             let identity_of = |name: &[u8]| identity(&stat_at(root.as_fd(), name).unwrap()).unwrap();
             let victim_stat = stat_at(root.as_fd(), b"victim").unwrap();
-            #[allow(clippy::unnecessary_cast)]
             let victim = tree.append(root_id, b"victim", EntryType::RegularFile, identity(&victim_stat).unwrap(), 1, victim_stat.st_size as u64, 0, NodeStatus::Complete).unwrap();
             let _ = tree.set_modified_time(victim, fdu_core::ModifiedTime::from_unix_seconds(victim_stat.st_mtime as i64).unwrap());
             let link = tree.append(root_id, b"link", EntryType::Symlink, identity_of(b"link"), 1, 0, 0, NodeStatus::Complete).unwrap();

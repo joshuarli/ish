@@ -34,7 +34,6 @@ impl Observation {
         expected == actual
     }
 
-    #[allow(clippy::unnecessary_cast, reason = "stat field widths differ between Linux and Darwin")]
     fn from_stat(stat: &fs::Stat) -> io::Result<Self> {
         Ok(Self {
             identity: fdu_posix::identity::entry_identity(stat)?,
