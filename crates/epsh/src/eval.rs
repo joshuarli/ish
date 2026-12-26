@@ -1552,6 +1552,10 @@ impl Shell {
         self.command_rules.insert(name.as_bytes().to_vec(), rule);
     }
 
+    pub(crate) fn has_variable_assignment_rule(&self, name: &[u8]) -> bool {
+        matches!(self.command_rules.get(name), Some(CommandRule::VariableAssignment))
+    }
+
     /// Permit only the listed epsh builtins. External paths remain ordinary commands.
     pub fn set_builtin_allowlist(&mut self, names: Vec<ShellBytes>) {
         self.builtin_allowlist = Some(names);

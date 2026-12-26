@@ -707,6 +707,83 @@ mod variables {
     use super::*;
 
     #[test]
+    fn posix_declaration_listings_roundtrip_raw_values_and_flags() {
+        use epsh::shell_bytes::ShellBytes;
+        use epsh::var::VarFlags;
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let mut shell = Shell::builder().env_clear().stdout_sink(out.clone()).build();
+        let raw = ShellBytes::from_vec(b"a ' \" $ ` \\\n\x80\xff\nend".to_vec());
+        let values = [
+            ("ISH97_Z_LOCAL", Some(raw.clone()), false, false),
+            ("ISH97_B_EXPORT", Some(raw.clone()), true, false),
+            ("ISH97_C_EMPTY_EXPORT", Some(ShellBytes::new()), true, false),
+            ("ISH97_D_UNSET_EXPORT", None, true, false),
+            ("ISH97_E_EMPTY_READONLY", Some(ShellBytes::new()), false, true),
+            ("ISH97_F_UNSET_READONLY", None, false, true),
+            ("ISH97_G_BOTH", Some(raw.clone()), true, true),
+            ("ISH97_A_UNSET_LOCAL", None, false, false),
+        ];
+        for (name, value, exported, readonly) in &values {
+            if let Some(value) = value {
+                shell.vars_mut().set_bytes(name, value.clone()).unwrap();
+            } else { shell.vars_mut().declare(name); }
+            if *exported { shell.vars_mut().export(name); }
+            if *readonly { shell.vars_mut().set_readonly(name); }
+        }
+        let snapshot = shell.vars().bindings_bytes();
+        let mut listed = |command: &str| {
+            out.lock().unwrap().clear();
+            assert_eq!(shell.run_script(command), 0, "query {command}");
+            out.lock().unwrap().clone()
+        };
+        let set = listed("set");
+        let export = listed("export -p");
+        assert_eq!(export, listed("export"));
+        let readonly = listed("readonly -p");
+        assert_eq!(readonly, listed("readonly"));
+        assert_eq!(shell.vars().bindings_bytes(), snapshot, "listings must not mutate values");
+
+        let ordinal = |data: &[u8], name: &str| data.windows(name.len()).position(|bytes| bytes == name.as_bytes());
+        assert!(ordinal(&set, "ISH97_B_EXPORT").unwrap() < ordinal(&set, "ISH97_Z_LOCAL").unwrap());
+        assert!(ordinal(&set, "ISH97_D_UNSET_EXPORT").is_none());
+        assert!(ordinal(&export, "ISH97_Z_LOCAL").is_none());
+        assert!(ordinal(&readonly, "ISH97_B_EXPORT").is_none());
+        assert!(export.windows(b"export ISH97_D_UNSET_EXPORT\n".len()).any(|bytes| bytes == b"export ISH97_D_UNSET_EXPORT\n"));
+        assert!(readonly.windows(b"readonly ISH97_F_UNSET_READONLY\n".len()).any(|bytes| bytes == b"readonly ISH97_F_UNSET_READONLY\n"));
+
+        let mut set_replay = Shell::builder().env_clear().build();
+        assert_eq!(set_replay.run_program(&Parser::new_bytes(&set).parse().unwrap()), ExitStatus::SUCCESS);
+        let mut declarations = Shell::builder().env_clear().build();
+        for listing in [&export, &readonly] {
+            assert_eq!(declarations.run_program(&Parser::new_bytes(listing).parse().unwrap()), ExitStatus::SUCCESS);
+        }
+        for (name, value, exported, readonly) in values {
+            assert_eq!(set_replay.vars().get_bytes(name), value.as_ref(), "set roundtrip: {name}");
+            let old = shell.vars().binding(name).unwrap();
+            assert_eq!(old.value, value);
+            assert_eq!(old.flags.has(VarFlags::EXPORT), exported);
+            assert_eq!(old.flags.has(VarFlags::READONLY), readonly);
+            let restored = declarations.vars().binding(name);
+            if exported || readonly {
+                let restored = restored.unwrap();
+                assert_eq!(restored.value, value, "declaration roundtrip: {name}");
+                assert_eq!(restored.flags.has(VarFlags::EXPORT), exported);
+                assert_eq!(restored.flags.has(VarFlags::READONLY), readonly);
+            } else { assert!(restored.is_none(), "unexpected declaration {name}"); }
+        }
+    }
+
+    #[test]
+    fn interactive_set_keeps_existing_environment_listing_contract() {
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let mut shell = Shell::builder().env_clear().interactive(true).stdout_sink(out.clone()).build();
+        assert_eq!(shell.run_script("ISH97_LOCAL=value; set ISH97_EXPORTED value; set"), 0);
+        let bytes = out.lock().unwrap();
+        assert!(bytes.windows(b"ISH97_EXPORTED=value\n".len()).any(|b| b == b"ISH97_EXPORTED=value\n"));
+        assert!(!bytes.windows(b"ISH97_LOCAL=".len()).any(|b| b == b"ISH97_LOCAL="));
+    }
+
+    #[test]
     fn set_get_var() {
         let mut shell = Shell::new();
         let _ = shell.set_var("MY_VAR", "hello");

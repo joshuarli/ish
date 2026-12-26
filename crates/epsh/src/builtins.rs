@@ -5,6 +5,7 @@ use crate::parser::Parser;
 use crate::shell_bytes::ShellBytes;
 use crate::sys;
 use crate::test_cmd::test_eval;
+use crate::var::{VarFlags, is_shell_name_bytes};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
@@ -282,16 +283,72 @@ impl Shell {
         }
     }
 
-    fn builtin_export(&mut self, args: &[String]) -> ExitStatus {
-        if args.len() <= 1 {
-            // Print all exported variables
-            for (k, v) in self.vars.exported_env() {
-                self.write_out(&format!("export {k}=\"{v}\"\n"));
+    fn declaration_operands<'a>(
+        &self,
+        command: &str,
+        args: &'a [String],
+    ) -> Result<&'a [String], ExitStatus> {
+        let mut index = 1;
+        while let Some(arg) = args.get(index) {
+            match arg.as_str() {
+                "-p" => index += 1,
+                "--" => {
+                    index += 1;
+                    break;
+                }
+                _ if arg.starts_with('-') => {
+                    self.err_msg(&format!("{command}: {arg}: invalid option"));
+                    return Err(ExitStatus::MISUSE);
+                }
+                _ => break,
             }
-            return ExitStatus::SUCCESS;
+        }
+        Ok(&args[index..])
+    }
+
+    fn show_declarations(&self, command: &str, flag: Option<u8>) -> ExitStatus {
+        let bindings = self.vars.listing_bindings(flag);
+        // An embedding may have supplied a name that shell syntax cannot
+        // represent. Do not emit a partially executable listing in that case.
+        if let Some((name, _)) = bindings
+            .iter()
+            .find(|(name, _)| is_shell_name_bytes(name.as_bytes()).is_none())
+        {
+            self.err_msg(&format!("{command}: {name}: invalid variable name"));
+            return ExitStatus::MISUSE;
+        }
+        let prefix = flag.map_or_else(String::new, |_| format!("{command} "));
+        for (name, value) in bindings {
+            let mut line = format!("{prefix}{name}");
+            if let Some(value) = value {
+                // Encode shell bytes before quoting; write_out decodes the
+                // compatibility text back to raw bytes. Single quotes protect
+                // whitespace, expansions, and literal non-UTF8 data.
+                line.push_str("='");
+                line.push_str(&value.to_shell_string().replace('\'', "'\"'\"'"));
+                line.push('\'');
+            }
+            line.push('\n');
+            self.write_out(&line);
+        }
+        ExitStatus::SUCCESS
+    }
+
+    fn builtin_export(&mut self, args: &[String]) -> ExitStatus {
+        let operands = match self.declaration_operands("export", args) {
+            Ok(operands) => operands,
+            Err(status) => return status,
+        };
+        if operands.is_empty() {
+            return self.show_declarations("export", Some(VarFlags::EXPORT));
         }
 
-        for arg in &args[1..] {
+        for arg in operands {
+            let name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
+            if is_shell_name_bytes(name.as_bytes()).is_none() {
+                self.err_msg(&format!("export: {name}: invalid variable name"));
+                return ExitStatus::MISUSE;
+            }
             if let Some(eq) = arg.find('=') {
                 let name = &arg[..eq];
                 let value = &arg[eq + 1..];
@@ -308,7 +365,19 @@ impl Shell {
     }
 
     fn builtin_readonly(&mut self, args: &[String]) -> ExitStatus {
-        for arg in &args[1..] {
+        let operands = match self.declaration_operands("readonly", args) {
+            Ok(operands) => operands,
+            Err(status) => return status,
+        };
+        if operands.is_empty() {
+            return self.show_declarations("readonly", Some(VarFlags::READONLY));
+        }
+        for arg in operands {
+            let name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
+            if is_shell_name_bytes(name.as_bytes()).is_none() {
+                self.err_msg(&format!("readonly: {name}: invalid variable name"));
+                return ExitStatus::MISUSE;
+            }
             if let Some(eq) = arg.find('=') {
                 let name = &arg[..eq];
                 let value = &arg[eq + 1..];
@@ -354,11 +423,16 @@ impl Shell {
 
     fn builtin_set(&mut self, args: &[String]) -> ExitStatus {
         if args.len() <= 1 {
-            // `set` with no arguments lists exported environment variables.
-            for (k, v) in self.vars.exported_env() {
-                self.write_out(&format!("{k}={v}\n"));
+            // ISH-24 and the embedding VariableAssignment rule preserve the
+            // environment-listing contract. Standalone noninteractive epsh
+            // follows the POSIX read-back assignment form.
+            if self.opts.interactive || self.has_variable_assignment_rule(b"set") {
+                for (k, v) in self.vars.exported_env() {
+                    self.write_out(&format!("{k}={v}\n"));
+                }
+                return ExitStatus::SUCCESS;
             }
-            return ExitStatus::SUCCESS;
+            return self.show_declarations("set", None);
         }
 
         let mut i = 1;
@@ -930,6 +1004,11 @@ impl Shell {
                         self.write_out(&format!("{name}\n"));
                         return ExitStatus::SUCCESS;
                     }
+                } else if let Some(signal) =
+                    crate::signal::name_to_signal(&args[i + 1].to_uppercase())
+                {
+                    self.write_out(&format!("{}\n", signal.as_raw()));
+                    return ExitStatus::SUCCESS;
                 }
                 self.err_msg(&format!(
                     "kill: {}: invalid signal specification",
@@ -1006,19 +1085,44 @@ impl Shell {
     }
 
     fn builtin_umask(&self, args: &[String]) -> ExitStatus {
-        if args.len() <= 1 {
+        let symbolic = args.get(1).is_some_and(|arg| arg == "-S");
+        let operand = args.get(if symbolic { 2 } else { 1 });
+        let Some(operand) = operand else {
             // SAFETY: umask() is always safe; no invalid arguments possible.
             let mask = sys::umask(0);
             sys::umask(mask);
-            self.write_out(&format!("{mask:04o}\n"));
+            if symbolic {
+                let mut text = String::new();
+                for (class, shift) in [('u', 6), ('g', 3), ('o', 0)] {
+                    if !text.is_empty() {
+                        text.push(',');
+                    }
+                    text.push(class);
+                    text.push('=');
+                    let allowed = (!mask >> shift) & 7;
+                    for (bit, permission) in [(4, 'r'), (2, 'w'), (1, 'x')] {
+                        if allowed & bit != 0 {
+                            text.push(permission);
+                        }
+                    }
+                }
+                text.push('\n');
+                self.write_out(&text);
+            } else {
+                self.write_out(&format!("{mask:04o}\n"));
+            }
             return ExitStatus::SUCCESS;
+        };
+        if operand.starts_with('-') {
+            self.err_msg(&format!("umask: {operand}: invalid option"));
+            return ExitStatus::MISUSE;
         }
-        if let Ok(mask) = u32::from_str_radix(&args[1], 8) {
+        if let Ok(mask) = u32::from_str_radix(operand, 8) {
             // SAFETY: umask() is always safe; any mode_t value is valid.
             sys::umask(mask);
             ExitStatus::SUCCESS
         } else {
-            self.err_msg(&format!("umask: {}: invalid mask", args[1]));
+            self.err_msg(&format!("umask: {operand}: invalid mask"));
             ExitStatus::FAILURE
         }
     }

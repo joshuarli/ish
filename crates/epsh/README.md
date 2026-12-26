@@ -75,6 +75,20 @@ names and raw values, sorted by name. It includes local and exported values,
 omits unset placeholders, and does not expose variable flags or storage. Later
 mutations to the variable store do not change the returned snapshot.
 
+Non-interactive `set` with no arguments emits read-back assignments for
+defined shell variables. Bare `export` and `export -p`, and bare `readonly`
+and `readonly -p`, emit sorted shell declarations, including flag-only unset
+bindings distinct from assigned empty values. Listings quote values to
+preserve raw bytes, quotes, and newlines. Interactive ish and embedders using
+the `VariableAssignment` command rule for `set` retain the existing
+exported-environment-only listing contract (ISH-24).
+
+`umask -S` queries the permitted mode bits in symbolic form, and
+`kill -l NAME` queries a signal number without sending a signal. Alias
+expansion is intentionally unsupported in non-interactive epsh; revisit it
+only when a concrete Laputa script requires it. These builtins do not imply
+complete POSIX conformance.
+
 Use `parser::try_parse_word_parts` or `try_parse_word_parts_bytes` to receive
 nested syntax errors. The existing `Vec`-returning word helpers retain their
 legacy empty-command recovery; shell execution uses the strict parser.

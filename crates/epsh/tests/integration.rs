@@ -142,6 +142,19 @@ mod builtins {
     }
 
     #[test]
+    fn declaration_options_do_not_become_variables() {
+        assert_status("export -x", 2);
+        assert_status("readonly -x", 2);
+        assert_status("export invalid-name=value", 2);
+        assert_status("readonly invalid-name=value", 2);
+        let (exported, _, code) = run("export -p -- ISH97_UNSET; export -p");
+        assert_eq!(code, 0);
+        assert!(exported.contains("export ISH97_UNSET\n"));
+        assert!(!exported.contains("export -p"));
+        assert_output("readonly -p -- ISH97_UNSET; readonly -p", "readonly ISH97_UNSET\n");
+    }
+
+    #[test]
     fn local_in_function() {
         assert_output(
             "f() { local x=inner; echo $x; }; x=outer; f; echo $x",
@@ -186,10 +199,11 @@ mod builtins {
     }
 
     #[test]
-    fn set_no_args_lists_exported_env() {
-        let (stdout, _, code) = run("set FOO bar; set");
+    fn set_no_args_lists_defined_vars_as_shell_assignments() {
+        let (stdout, _, code) = run("set FOO bar; LOCAL='a b'; set");
         assert_eq!(code, 0);
-        assert!(stdout.contains("FOO=bar"), "stdout: {stdout}");
+        assert!(stdout.contains("FOO='bar'\n"), "stdout: {stdout}");
+        assert!(stdout.contains("LOCAL='a b'\n"), "stdout: {stdout}");
     }
 
     #[test]
@@ -241,6 +255,14 @@ mod builtins {
         let (stdout, _, code) = run("umask");
         assert_eq!(code, 0);
         assert!(stdout.trim().len() == 4, "expected 4-digit octal: {stdout}");
+    }
+
+    #[test]
+    fn umask_symbolic_display_preserves_mask() {
+        assert_output("umask 022; umask -S; umask", "u=rwx,g=rx,o=rx\n0022\n");
+        assert_output("umask -S 077; umask -S; umask", "u=rwx,g=,o=\n0077\n");
+        assert_output("umask 777; umask -S; umask", "u=,g=,o=\n0777\n");
+        assert_status("umask -X", 2);
     }
 
     #[test]
@@ -1039,6 +1061,13 @@ mod kill_builtin {
     fn kill_list_exit_status() {
         // 130 = 128 + 2 (SIGINT)
         assert_output("kill -l 130", "INT\n");
+    }
+
+    #[test]
+    fn kill_list_signal_names_is_a_query() {
+        let number = rustix::process::Signal::TERM.as_raw();
+        assert_output("kill -l TERM; kill -l SIGTERM; kill -l term", &format!("{number}\n{number}\n{number}\n"));
+        assert_status("kill -l NOT_A_SIGNAL", 1);
     }
 
     #[test]

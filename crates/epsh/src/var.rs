@@ -180,6 +180,19 @@ impl Variables {
         bindings
     }
 
+    /// A sorted, borrowed view for declaration printing only. Unlike the
+    /// established value/environment snapshots, a flagged declaration may be
+    /// present without a value (distinct from an assigned empty string).
+    pub(crate) fn listing_bindings(&self, flag: Option<u8>) -> Vec<(&str, Option<&ShellBytes>)> {
+        let mut bindings: Vec<_> = self.vars
+            .iter()
+            .filter(|(_, var)| flag.map_or(var.value.is_some(), |flag| var.flags.has(flag)))
+            .map(|(name, var)| (name.as_str(), var.value.as_ref()))
+            .collect();
+        bindings.sort_unstable_by(|left, right| left.0.cmp(right.0));
+        bindings
+    }
+
     /// Get a variable's value as UTF-8, if valid. Returns None if unset or not UTF-8.
     pub fn get(&self, name: &str) -> Option<&str> {
         self.get_bytes(name).and_then(ShellBytes::as_utf8_str)
