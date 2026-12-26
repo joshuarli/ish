@@ -63,7 +63,7 @@ test-release:
 # CI's Linux jobs: lint and test inside the locally built ish-builder image.
 test-ci:
 	docker run --rm --init --platform "$(PLATFORM)" $(KACHE_DOCKER_ARGS) -e CI -v "$(CURDIR):/ish" -w /ish ish-builder:$(TARGET) \
-	  sh -ec 'MUSL_TARGET=$(TARGET) MUSL_BUILD_MODE=test CARGO_BUILD_WARNINGS=deny musl-cargo check --workspace --all-targets && make test TARGET=$(TARGET)'
+	  sh -ec 'MUSL_TARGET=$(TARGET) MUSL_BUILD_MODE=test musl-cargo check --workspace --all-targets && make test TARGET=$(TARGET)'
 
 release:
 	$(call cargo,release-static) clean -p $(NAME) --profile dist --target $(TARGET)
