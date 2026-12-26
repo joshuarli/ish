@@ -173,10 +173,10 @@ name = "epsh"
 version = "0.0.9"
 dependencies = [
  "laputa-ptytest",
+ "laputa-rustix",
  "libc",
  "regex-lite",
  "rustc-hash",
- "rustix",
  "tempfile",
 ]
 
@@ -213,10 +213,10 @@ dependencies = [
  "fdu-core",
  "fdu-posix",
  "hashbrown",
+ "laputa-rustix",
  "libc",
  "rayon",
  "rustc-hash",
- "rustix",
 ]
 
 [[package]]
@@ -224,8 +224,8 @@ name = "fdu-posix"
 version = "0.1.0"
 dependencies = [
  "fdu-core",
+ "laputa-rustix",
  "libc",
- "rustix",
 ]
 
 [[package]]
@@ -236,8 +236,8 @@ dependencies = [
  "fdu-core",
  "fdu-posix",
  "hashbrown",
+ "laputa-rustix",
  "libc",
- "rustix",
 ]
 
 [[package]]
@@ -246,7 +246,7 @@ version = "0.1.0"
 dependencies = [
  "fdu-core",
  "hashbrown",
- "rustix",
+ "laputa-rustix",
  "unicode-width",
 ]
 
@@ -333,9 +333,9 @@ dependencies = [
  "hashbrown",
  "ish-fs",
  "laputa-ptytest",
+ "laputa-rustix",
  "libc",
  "rustc-hash",
- "rustix",
  "rustybench",
 ]
 
@@ -344,9 +344,9 @@ name = "ish-fs"
 version = "0.1.0"
 dependencies = [
  "fdu-posix",
+ "laputa-rustix",
  "libc",
  "rustc-hash",
- "rustix",
 ]
 
 [[package]]
@@ -400,6 +400,18 @@ dependencies = [
  "rustc-hash",
  "rustix",
  "vt100",
+]
+
+[[package]]
+name = "laputa-rustix"
+version = "1.1.7"
+source = "sparse+https://crates.17166969.xyz/current/registry/"
+checksum = "dace3c14e2e7edfedb353b425aa38b84b9f9dff536f2e450d07b31ed239afa2e"
+dependencies = [
+ "bitflags",
+ "errno",
+ "libc",
+ "linux-raw-sys",
 ]
 
 [[package]]

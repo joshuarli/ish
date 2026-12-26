@@ -7,7 +7,7 @@ description = "Anchored filesystem identity and journaled quarantine for fdu and
 
 [dependencies]
 fdu-core = { path = "../fdu-core" }
-rustix = { version = "1.1.4", features = ["fs", "process", "std", "linux_latest"] }
+rustix = { package = "laputa-rustix", registry = "mycrates", version = "1.1.4", features = ["fs", "process", "std", "linux_latest"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
