@@ -749,6 +749,12 @@ impl Drop for Shell {
     }
 }
 
+/// The special builtins of POSIX, whose errors end a shell that is not interactive.
+const SPECIAL_BUILTINS: [&str; 15] = [
+    ":", ".", "break", "continue", "eval", "exec", "exit", "export", "readonly", "return", "set", "shift",
+    "times", "trap", "unset",
+];
+
 impl Shell {
     pub(crate) fn output_sink(&self, fd: RawFd) -> Option<OutputSink> {
         match fd {
@@ -1931,7 +1937,10 @@ impl Shell {
                 redirs,
                 span: _,
             } => {
-                let saved = self.setup_redirections(redirs)?;
+                let saved = match self.setup_command_redirections(redirs)? {
+                    Ok(saved) => saved,
+                    Err(status) => return Ok(status),
+                };
                 let result = self.eval_command(body);
                 self.finish_redirections(result, saved)
             }
@@ -2121,7 +2130,10 @@ impl Shell {
         }
 
         if expanded_args.is_empty() {
-            let saved = self.setup_redirections(redirs)?;
+            let saved = match self.setup_command_redirections(redirs)? {
+                Ok(saved) => saved,
+                Err(status) => return Ok(status),
+            };
             let result = (|| {
                 let mut trace = self.xtrace_prefix();
                 for assign in assigns {
@@ -2184,7 +2196,15 @@ impl Shell {
         }
         let is_exec = dispatch_args.first().is_some_and(|name| name == "exec");
 
-        let saved_fds = self.setup_redirections(redirs)?;
+        // POSIX lets a failed redirection end the shell only for a special builtin.
+        let saved_fds = if SPECIAL_BUILTINS.contains(&cmd_name.as_str()) {
+            self.setup_redirections(redirs)?
+        } else {
+            match self.setup_command_redirections(redirs)? {
+                Ok(saved) => saved,
+                Err(status) => return Ok(status),
+            }
+        };
 
         let result = match self.try_builtin(cmd_name, &expanded_args, assigns, &[], span) {
             Ok(Some(status)) => Ok(status),

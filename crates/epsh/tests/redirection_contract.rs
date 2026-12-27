@@ -189,6 +189,34 @@ fn external_heredoc_inherits_a_newly_opened_target_descriptor() {
     assert_eq!(output.stdout, b"inherited\n");
 }
 
+/// Only a special builtin ends the shell when its redirection fails.
+#[test]
+fn a_failed_redirection_fails_its_command_and_not_the_rest_of_the_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = quote(dir.path().join("missing").to_str().unwrap());
+    let closed = quote(dir.path().join("missing/x").to_str().unwrap());
+    for (script, stdout) in [
+        (format!("cat < {missing} || echo fallback"), "fallback\n"),
+        (format!("echo a > {closed}; echo $?"), "2\n"),
+        (format!("{{ echo a; }} > {closed}; echo $?"), "2\n"),
+        (format!("f() {{ echo a; }}; f > {closed}; echo $?"), "2\n"),
+        (format!("x=1 > {closed}; echo $?$x"), "2\n"),
+        ("echo a >&9; echo $?".to_owned(), "2\n"),
+        (format!("if cat < {missing}; then echo a; else echo b; fi"), "b\n"),
+        (format!("command : < {missing}; echo $?"), "2\n"),
+        (format!("set -e; cat < {missing}; echo a"), ""),
+        (format!(": < {missing}; echo a"), ""),
+        (format!("export A=1 < {missing}; echo a"), ""),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_epsh")).arg("-c").arg(&script).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), stdout, "{script}: {output:?}");
+        assert_eq!(output.status.success(), !stdout.is_empty(), "{script}: {output:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(error.lines().count(), 1, "{script} reports its error more than once: {error}");
+        assert!(error.contains(if script.contains("missing") { "missing" } else { "file descriptor" }), "{error}");
+    }
+}
+
 #[test]
 fn nested_redirections_cannot_read_an_outer_saved_descriptor() {
     let dir = tempfile::tempdir().unwrap();

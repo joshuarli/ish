@@ -4,7 +4,7 @@ use std::io::Write;
 use std::os::unix::io::{AsRawFd, IntoRawFd, OwnedFd, RawFd};
 
 use crate::ast::*;
-use crate::error::ShellError;
+use crate::error::{ExitStatus, ShellError};
 use crate::eval::{OutputSink, RedirectOpen, RedirectOpenMode, Shell};
 use crate::shell_bytes::ShellBytes;
 
@@ -82,6 +82,13 @@ fn restoration_error(errors: Vec<std::io::Error>) -> ShellError {
     ))
 }
 
+fn name_file(filename: &str, error: ShellError) -> ShellError {
+    match error {
+        ShellError::Io(error) => ShellError::Io(std::io::Error::new(error.kind(), format!("{filename}: {error}"))),
+        error => error,
+    }
+}
+
 fn install_redirection(file: OwnedFd, target_fd: RawFd) -> std::io::Result<()> {
     if file.as_raw_fd() == target_fd {
         rustix::io::fcntl_setfd(&file, rustix::io::FdFlags::empty())?;
@@ -136,6 +143,26 @@ impl Shell {
         &mut self,
         redirs: &[Redir],
     ) -> crate::error::Result<SavedRedirections> {
+        self.redirect(redirs)?.map_err(ShellError::Io)
+    }
+
+    /// Set up the redirections of a command that is not a special builtin. When one fails, only that command
+    /// does, with the status this returns, and the shell goes on with the next one.
+    pub(crate) fn setup_command_redirections(
+        &mut self,
+        redirs: &[Redir],
+    ) -> crate::error::Result<Result<SavedRedirections, ExitStatus>> {
+        Ok(self.redirect(redirs)?.map_err(|error| {
+            self.err_msg(&format!("epsh: {error}"));
+            ExitStatus::MISUSE
+        }))
+    }
+
+    /// The inner error is a redirection that failed and left no trace. Any other error comes from the shell.
+    fn redirect(
+        &mut self,
+        redirs: &[Redir],
+    ) -> crate::error::Result<std::io::Result<SavedRedirections>> {
         self.preflight_redirects(redirs)?;
         self.ensure_terminal_descriptor()?;
         let saved_fd_min = redirs
@@ -153,11 +180,11 @@ impl Shell {
             })?;
         let mut saved = SavedRedirections::default();
         match self.apply_redirections(redirs, &mut saved, saved_fd_min) {
-            Ok(()) => Ok(saved),
-            Err(error) => {
-                let cleanup = self.restore_redirections(saved);
-                self.combine_redirection_cleanup(Err(error), cleanup)
-            }
+            Ok(()) => Ok(Ok(saved)),
+            Err(error) => match (error, self.restore_redirections(saved)) {
+                (ShellError::Io(error), Ok(())) => Ok(Err(error)),
+                (error, cleanup) => self.combine_redirection_cleanup(Err(error), cleanup),
+            },
         }
     }
 
@@ -288,10 +315,8 @@ impl Shell {
                     let filename = self.expand_string(word)?;
                     let filepath =
                         self.resolve_path_bytes(&ShellBytes::from_str_lossless(&filename));
-                    let file = std::fs::File::open(&filepath).map_err(|e| {
-                        self.err_msg(&format!("{filename}: {e}"));
-                        ShellError::Io(e)
-                    })?;
+                    let file = std::fs::File::open(&filepath)
+                        .map_err(|error| name_file(&filename, ShellError::Io(error)))?;
                     install_redirection(file.into(), target_fd).map_err(ShellError::Io)?;
                     self.set_output_sink(target_fd, None);
                 }
@@ -309,10 +334,7 @@ impl Shell {
                         self.resolve_path_bytes(&ShellBytes::from_str_lossless(&filename));
                     let file = self
                         .open_writable_redirection(&filepath, mode, target_fd)
-                        .map_err(|e| {
-                            self.err_msg(&format!("{filename}: {e}"));
-                            e
-                        })?;
+                        .map_err(|error| name_file(&filename, error))?;
                     install_redirection(file, target_fd).map_err(ShellError::Io)?;
                     self.set_output_sink(target_fd, None);
                 }
