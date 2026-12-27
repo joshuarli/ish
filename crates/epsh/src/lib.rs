@@ -53,6 +53,7 @@ pub mod lexer;
 pub mod scan;
 /// Recursive-descent parser producing [`ast::Program`].
 pub mod parser;
+mod printf;
 mod redirect;
 /// Byte-preserving shell runtime values and OS/libc conversion helpers.
 pub mod shell_bytes;

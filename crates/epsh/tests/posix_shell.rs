@@ -135,6 +135,55 @@ fn printf_and_echo_expand_octal_escapes() {
 }
 
 #[test]
+fn printf_prints_numbers_as_other_shells_do() {
+    for (arguments, stdout, code) in [
+        ("'%.2f|%8.3f|%-7.1f|%e|%g' 3.14159 2.5 1 1500 0.5", "3.14|   2.500|1.0    |1.500000e+03|0.5", 0),
+        ("'%+d|% d|%.3d|%05d|%-4d|' 5 5 5 -5 5", "+5| 5|005|-0005|5   |", 0),
+        ("'%x|%X|%#x|%o|%u' 255 255 255 8 -1", "ff|FF|0xff|10|18446744073709551615", 0),
+        ("'%d|%d|%d|%d' 0x1F 010 +3 \"'A\"", "31|8|3|65", 0),
+        ("'%*d|%-*d|%.*f' 4 7 4 7 1 2.55", "   7|7   |2.5", 0),
+        ("'%3c|%-3c|%%' abc x", "  a|x  |%", 0),
+        ("'%4b|' '\\0101'", "   A|", 0),
+        ("'%d|%d' 12x", "12|0", 1),
+        ("'%f' 1.5x", "1.500000", 1),
+        ("'%*d' abc 5", "5", 1),
+        ("'%d|%s'", "0|", 0),
+        ("'a%q' x", "a", 1),
+        ("'a%5'", "a", 1),
+        ("'%d' 99999999999999999999", "9223372036854775807", 1),
+        ("'\\e[1m\\x41'", "\u{1b}[1mA", 0),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_epsh")).args(["-c", &format!("printf {arguments}")]).output().unwrap();
+        assert_eq!((String::from_utf8_lossy(&output.stdout).as_ref(), output.status.code()), (stdout, Some(code)), "{arguments}");
+        assert_eq!(output.stderr.is_empty(), code == 0, "{arguments}");
+    }
+}
+
+#[test]
+fn printf_refuses_a_field_that_would_fill_the_memory() {
+    for arguments in [
+        "'a%99999999999s' x",
+        "'a%-2147483647d' 5",
+        "'a%99999999999999999999s' x",
+        "'a%*d' 99999999999 5",
+        "'a%*s' -99999999999 x",
+        "'a%.99999999999d' 5",
+        "'a%.*f' 99999999999 5",
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_epsh")).args(["-c", &format!("printf {arguments}")]).output().unwrap();
+        assert_eq!((output.stdout.as_slice(), output.status.code()), (b"a".as_slice(), Some(1)), "{arguments}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Result too large"), "{arguments}");
+    }
+    check("printf '%.99999999999s|%.*f' ab -1 2.5", "ab|2.500000", 0);
+}
+
+#[test]
+fn echo_takes_joined_flags_and_more_escapes() {
+    check("echo -ne 'a\\tb'; echo -en '|\\e[0m|\\x41|'; echo -nE '\\t'", "a\tb|\u{1b}[0m|A|\\t", 0);
+    check("echo -nx a; echo - a; echo -", "-nx a\n- a\n-\n", 0);
+}
+
+#[test]
 fn positional_parameters_past_nine_are_expanded() {
     check("f() { echo \"${10}|${#10}|${10#t}|${11-unset}|$10\"; }; f 1 2 3 4 5 6 7 8 9 ten", "ten|3|en|unset|10\n", 0);
     check("set -u; f() { echo \"${10}\"; }; f 1 2 3 4 5 6 7 8 9 ten", "ten\n", 0);

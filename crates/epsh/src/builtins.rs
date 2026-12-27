@@ -2,6 +2,7 @@ use crate::ast::*;
 use crate::error::{ExitStatus, ShellError, Span};
 use crate::eval::{CommandIdentity, Shell};
 use crate::parser::Parser;
+use crate::printf;
 use crate::shell_bytes::ShellBytes;
 use crate::sys;
 use crate::test_cmd::test_eval;
@@ -207,19 +208,17 @@ impl Shell {
         let mut escape = false;
 
         // Check for -n and -e/-E flags
-        while i < args.len() {
-            if args[i] == "-n" {
-                newline = false;
-                i += 1;
-            } else if args[i] == "-e" {
-                escape = true;
-                i += 1;
-            } else if args[i] == "-E" {
-                escape = false;
-                i += 1;
-            } else {
+        while let Some(letters) = args.get(i).and_then(|arg| arg.strip_prefix('-')) {
+            if letters.is_empty() || !letters.bytes().all(|letter| matches!(letter, b'n' | b'e' | b'E')) {
                 break;
             }
+            for letter in letters.bytes() {
+                match letter {
+                    b'n' => newline = false,
+                    letter => escape = letter == b'e',
+                }
+            }
+            i += 1;
         }
 
         let mut text = args[i..].join(" ");
@@ -1192,8 +1191,13 @@ impl Shell {
         let mut arg_idx = 2;
         let fmt_chars: Vec<char> = format.chars().collect();
         let mut out = String::new();
-
-        use std::fmt::Write;
+        let mut status = ExitStatus::SUCCESS;
+        // What is right comes before the message about what isn't.
+        let refuse = |out: &str, message: &str| {
+            self.write_out(out);
+            self.err_msg(message);
+            ExitStatus::FAILURE
+        };
 
         // POSIX: reuse format string while arguments remain
         loop {
@@ -1221,6 +1225,11 @@ impl Shell {
                                 push_octal(&mut out, &fmt_chars[start..i]);
                                 continue;
                             }
+                            'e' => out.push('\x1b'),
+                            'x' if fmt_chars.get(i + 1).is_some_and(char::is_ascii_hexdigit) => {
+                                i = push_hex(&mut out, &fmt_chars, i + 1);
+                                continue;
+                            }
                             c => {
                                 out.push('\\');
                                 out.push(c);
@@ -1242,29 +1251,48 @@ impl Shell {
                         flags.push(fmt_chars[i]);
                         i += 1;
                     }
-                    let mut width_s = String::new();
-                    while i < fmt_chars.len() && fmt_chars[i].is_ascii_digit() {
-                        width_s.push(fmt_chars[i]);
-                        i += 1;
+                    let (width, wrong) = printf::count(&fmt_chars, &mut i, args, &mut arg_idx);
+                    if let Some(text) = wrong {
+                        self.err_msg(&format!("printf: {text}: invalid number"));
+                        status = ExitStatus::FAILURE;
                     }
-                    let width: usize = width_s.parse().unwrap_or(0);
+                    // A negative width from an argument means the left side.
+                    if width.is_some_and(|width| width < 0) {
+                        flags.push('-');
+                    }
+                    let width = width.map_or(0, |width| usize::try_from(width.unsigned_abs()).unwrap_or(usize::MAX));
                     let mut precision = None;
                     if i < fmt_chars.len() && fmt_chars[i] == '.' {
                         i += 1;
-                        let mut prec = String::new();
-                        while i < fmt_chars.len() && fmt_chars[i].is_ascii_digit() {
-                            prec.push(fmt_chars[i]);
-                            i += 1;
+                        let (count, wrong) = printf::count(&fmt_chars, &mut i, args, &mut arg_idx);
+                        if let Some(text) = wrong {
+                            self.err_msg(&format!("printf: {text}: invalid number"));
+                            status = ExitStatus::FAILURE;
                         }
-                        precision = Some(prec.parse::<usize>().unwrap_or(0));
+                        let count = count.unwrap_or(0);
+                        precision = (count >= 0).then(|| usize::try_from(count).unwrap_or(usize::MAX));
                     }
                     if i >= fmt_chars.len() {
-                        break;
+                        return refuse(&out, "printf: `%': missing format character");
+                    }
+                    // For text the precision only cuts. The rest is kept in memory before it is written.
+                    let long = if fmt_chars[i] == 's' { width } else { width.max(precision.unwrap_or(0)) };
+                    if long > printf::FIELD_MOST {
+                        return refuse(&out, &format!("printf: a field of {long} characters: Result too large"));
                     }
                     let conv = fmt_chars[i];
                     i += 1;
                     let left_align = flags.contains('-');
-                    let zero_pad = flags.contains('0') && !left_align;
+                    let pad = |out: &mut String, text: &str| {
+                        let padding = width.saturating_sub(crate::encoding::shell_chars(text).count());
+                        if !left_align {
+                            out.extend(std::iter::repeat_n(' ', padding));
+                        }
+                        out.push_str(text);
+                        if left_align {
+                            out.extend(std::iter::repeat_n(' ', padding));
+                        }
+                    };
                     match conv {
                         's' => {
                             let val = args.get(arg_idx).map(|s| s.as_str()).unwrap_or("");
@@ -1275,75 +1303,35 @@ impl Shell {
                             } else {
                                 val.to_string()
                             };
-                            let padding = width.saturating_sub(crate::encoding::shell_chars(&val).count());
-                            if !left_align {
-                                out.extend(std::iter::repeat_n(' ', padding));
+                            pad(&mut out, &val);
+                        }
+                        'd' | 'i' | 'o' | 'u' | 'x' | 'X' | 'e' | 'E' | 'f' | 'F' | 'g' | 'G' => {
+                            let text = args.get(arg_idx).map_or("", String::as_str);
+                            arg_idx += 1;
+                            let (number, whole) = printf::number(text, conv);
+                            if !whole {
+                                self.err_msg(&format!("printf: {text}: invalid number"));
+                                status = ExitStatus::FAILURE;
                             }
-                            out.push_str(&val);
-                            if left_align {
-                                out.extend(std::iter::repeat_n(' ', padding));
-                            }
-                        }
-                        'd' | 'i' => {
-                            let val = args
-                                .get(arg_idx)
-                                .and_then(|s| s.parse::<i64>().ok())
-                                .unwrap_or(0);
-                            arg_idx += 1;
-                            if zero_pad {
-                                let _ = write!(out, "{val:0>width$}");
-                            } else if left_align {
-                                let _ = write!(out, "{val:<width$}");
-                            } else {
-                                let _ = write!(out, "{val:>width$}");
-                            }
-                        }
-                        'o' => {
-                            let val = args
-                                .get(arg_idx)
-                                .and_then(|s| s.parse::<i64>().ok())
-                                .unwrap_or(0);
-                            arg_idx += 1;
-                            let _ = write!(out, "{val:o}");
-                        }
-                        'x' => {
-                            let val = args
-                                .get(arg_idx)
-                                .and_then(|s| s.parse::<i64>().ok())
-                                .unwrap_or(0);
-                            arg_idx += 1;
-                            let _ = write!(out, "{val:x}");
-                        }
-                        'X' => {
-                            let val = args
-                                .get(arg_idx)
-                                .and_then(|s| s.parse::<i64>().ok())
-                                .unwrap_or(0);
-                            arg_idx += 1;
-                            let _ = write!(out, "{val:X}");
+                            out.push_str(&number.format(&flags, width, precision, conv));
                         }
                         'c' => {
                             let val = args.get(arg_idx).and_then(|s| crate::encoding::shell_chars(s).next());
                             arg_idx += 1;
-                            if let Some(val) = val.filter(|value| *value != "\0") {
-                                out.push_str(val);
-                            }
+                            pad(&mut out, val.filter(|value| *value != "\0").unwrap_or(""));
                         }
                         '%' => out.push('%'),
                         'b' => {
                             let val = args.get(arg_idx).map(|s| s.as_str()).unwrap_or("");
                             arg_idx += 1;
                             let (text, stopped) = unescape(val);
-                            out.push_str(&text);
+                            pad(&mut out, &text);
                             if stopped {
                                 self.write_out(&out);
-                                return ExitStatus::SUCCESS;
+                                return status;
                             }
                         }
-                        c => {
-                            out.push('%');
-                            out.push(c);
-                        }
+                        c => return refuse(&out, &format!("printf: `{c}': invalid format character")),
                     }
                 } else {
                     out.push(fmt_chars[i]);
@@ -1357,7 +1345,7 @@ impl Shell {
         }
 
         self.write_out(&out);
-        ExitStatus::SUCCESS
+        status
     }
 }
 
@@ -1394,6 +1382,15 @@ fn push_octal(out: &mut String, digits: &[char]) {
     out.push_str(&crate::encoding::bytes_to_str(&[value as u8]));
 }
 
+/// Decodes one or two hexadecimal digits and says where they end.
+fn push_hex(out: &mut String, chars: &[char], start: usize) -> usize {
+    let digits = chars[start..].iter().take(2).map_while(|digit| digit.to_digit(16));
+    let end = start + digits.clone().count();
+    let value = digits.fold(0, |value, digit| value * 16 + digit);
+    out.push_str(&crate::encoding::bytes_to_str(&[value as u8]));
+    end
+}
+
 /// Expands the escapes of `echo -e` and `printf %b`. The flag says whether `\c` ended the output.
 fn unescape(s: &str) -> (String, bool) {
     let mut result = String::with_capacity(s.len());
@@ -1416,6 +1413,11 @@ fn unescape(s: &str) -> (String, bool) {
             Some('f') => result.push('\x0c'),
             Some('r') => result.push('\r'),
             Some('v') => result.push('\x0b'),
+            Some('e') => result.push('\x1b'),
+            Some('x') if chars.get(i + 1).is_some_and(char::is_ascii_hexdigit) => {
+                i = push_hex(&mut result, &chars, i + 1);
+                continue;
+            }
             Some('0'..='7') => {
                 let start = if chars[i] == '0' { i + 1 } else { i };
                 i = start;
