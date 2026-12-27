@@ -36,7 +36,10 @@ set EDITOR nvim
 set GREETING "hello $USER"
 alias gs git status
 alias .. "cd .."
+alias big 'ls -S | head'
 ```
+
+An alias can also be written `alias gs='git status'`.
 
 ## Interactive use
 
@@ -94,12 +97,12 @@ Background jobs (`&`), control flow, subshells, brace groups, functions,
 | `fz [options]` | Select stdin records, including in pipelines and substitutions |
 | `pk [-9] [-p PORT] [query...]` | Select your processes and send TERM or KILL |
 | `fg` | Resume the suspended foreground job |
-| `alias [name [command...]]` | Define or list aliases |
+| `alias [name [command...]]` | Define or list aliases. `alias name='command'` works too; quote a command that contains `\|`, `&&`, `;` or a redirection |
 | `history [reset]` | List or clear saved history |
 | `z [query]` | Jump to a frequently used directory |
 | `l [path...]` / `ll [path...]` | List files; `ll` includes hidden files. On macOS, a folder blocked by privacy controls explains how to grant Full Disk Access |
 | `c` | Clear the screen |
-| `w`, `which`, `type` | Locate a command or alias |
+| `w`, `which`, `type` | Locate commands and aliases |
 | `cp` / `mv` | Copy or move files and directories in the shell process |
 | `rsync` | Synchronize local files and directories in the shell process |
 | `rmrf PATH...` | Permanently remove paths |

@@ -1,4 +1,4 @@
-use ish::alias::AliasMap;
+use ish::alias::{AliasMap, AliasRequest, format_alias, parse_alias};
 use ish::cd_rewrite::{maybe_rewrite_cd, resolve_cd_for_history};
 use ish::diagnostics::{self, base64_encode};
 use ish::input::{InputEvent, InputReader, KeyEvent};
@@ -562,7 +562,7 @@ fn run_shell_builtin(name: &str, args: &[epsh::ast::Word], line: &str, shell: &m
         }
         ShellCommand::Locate => {
             let args = expanded_args!();
-            shell.last_status = builtin::locate_command(
+            shell.last_status = builtin::locate_commands(
                 &args,
                 &shell.aliases,
                 |name| shell.epsh.functions().contains_key(name),
@@ -797,35 +797,33 @@ fn handle_exit_command(args: &[String], shell: &mut Shell) -> bool {
 }
 
 fn handle_alias(line: &str, shell: &mut Shell) {
-    let words = parse_alias_words(line);
-    if words.len() >= 2 {
-        let name = words[0].clone();
-        let expansion = words[1..].to_vec();
-        shell.aliases.set(name, expansion);
-        shell.last_status = 0;
-    } else if words.len() == 1 {
-        if let Some(exp) = shell.aliases.get(&words[0]) {
-            println!("alias {} {}", words[0], exp.join(" "));
-            shell.last_status = 0;
-        } else {
-            report!("ish: alias: not found: {}", words[0]);
-            shell.last_status = 1;
+    let rest = line.trim_start().strip_prefix("alias").unwrap_or("");
+    shell.last_status = match parse_alias(rest) {
+        Ok(AliasRequest::Define { name, expansion }) => {
+            shell.aliases.set(name, expansion);
+            0
         }
-    } else {
-        for (name, exp) in shell.aliases.iter() {
-            println!("alias {name} {}", exp.join(" "));
+        Ok(AliasRequest::Show(name)) => match shell.aliases.get(&name) {
+            Some(expansion) => {
+                println!("{}", format_alias(&name, expansion));
+                0
+            }
+            None => {
+                report!("ish: alias: not found: {name}");
+                1
+            }
+        },
+        Ok(AliasRequest::List) => {
+            for (name, expansion) in shell.aliases.sorted() {
+                println!("{}", format_alias(name, expansion));
+            }
+            0
         }
-        shell.last_status = 0;
-    }
-}
-
-fn parse_alias_words(line: &str) -> Vec<String> {
-    let rest = line
-        .trim_start()
-        .strip_prefix("alias")
-        .unwrap_or("")
-        .trim_start();
-    ish::alias::lex_words(rest)
+        Err(error) => {
+            report!("ish: alias: {error}");
+            2
+        }
+    };
 }
 
 fn handle_history(line: &str, shell: &mut Shell) -> bool {

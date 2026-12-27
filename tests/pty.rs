@@ -3078,6 +3078,22 @@ fn alias_list() {
 }
 
 #[test]
+fn alias_takes_a_quoted_command_line_and_the_equals_form() {
+    let sh = PtyShell::spawn();
+    for (definition, line, expected) in [
+        ("alias one \"echo first\"", "one 1", "first 1"),
+        ("alias two='echo second'", "two 2", "second 2"),
+        ("alias three='echo third | /usr/bin/tr a-z A-Z'", "three", "THIRD"),
+    ] {
+        sh.run_command(definition);
+        let text = PtyShell::strip_ansi(&sh.run_command(line));
+        assert!(text.contains(expected), "{definition}: {text:?}");
+    }
+    let text = PtyShell::strip_ansi(&sh.run_command("alias three=echo a"));
+    assert!(text.contains("quote the command"), "{text:?}");
+}
+
+#[test]
 fn alias_with_command_substitution() {
     let sh = PtyShell::spawn();
     sh.run_command(r#"alias grt echo "$(echo hello_subst)""#);
@@ -3164,6 +3180,16 @@ fn which_alias() {
         text.contains("alias"),
         "expected 'alias' for aliased command: {text:?}"
     );
+}
+
+#[test]
+fn which_answers_for_every_name() {
+    let sh = PtyShell::spawn();
+    let mut text = PtyShell::strip_ansi(&sh.run_command("which nosuchtool sh cd"));
+    text += &PtyShell::strip_ansi(&sh.run_command("echo status=$?"));
+    for expected in ["not found: nosuchtool", "/sh", "cd: builtin", "status=1"] {
+        assert!(text.contains(expected), "expected {expected:?}: {text:?}");
+    }
 }
 
 #[test]
@@ -3397,6 +3423,22 @@ fn multiline_continuation() {
         text.contains("HELLO"),
         "expected uppercased output: {text:?}"
     );
+}
+
+/// The lines of a here-document are data. None of them may run as a command.
+#[test]
+fn a_heredoc_is_read_to_its_delimiter() {
+    let sh = PtyShell::spawn();
+    for line in ["cat > typed <<EOF", "touch ran", "don't"] {
+        sh.type_str(line);
+        sh.enter();
+        sh.wait_for_line_advance(1000);
+    }
+    sh.type_str("EOF");
+    sh.enter();
+    sh.wait_for_prompt_after_line_advance(2000);
+    assert_eq!(std::fs::read_to_string(sh.home_path().join("typed")).unwrap(), "touch ran\ndon't\n");
+    assert!(!sh.home_path().join("ran").exists());
 }
 
 #[test]

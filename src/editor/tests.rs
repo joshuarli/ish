@@ -270,7 +270,7 @@ fn comments_do_not_hold_complete_commands_in_continuation() {
     let aliases = AliasMap::new();
     let history = history::History::from_entries(Vec::new());
     let ctx = context(&aliases, &history, &[]);
-    for input in ["echo okay # don't wait", "echo okay # |", "echo okay # trailing \\", "echo okay;# &&", "echo a\n# 'open\necho b"] {
+    for input in ["echo okay # don't wait", "echo okay # |", "echo okay # trailing \\", "echo okay;# &&", "echo a\n# 'open\necho b", "cat <<EOF\ndon't |\nEOF", "cat <<-'E F'; echo b\n\ta\n\tE F", "cat <<A <<B\nB\nA\nA\nB\n", "cat <<EOF \\\n-n\nEOF", "echo $((1<<2))", "echo '<<a' # <<b"] {
         assert!(crate::dispatch::plan(input).is_ok(), "dispatch must accept {input:?}");
         let mut editor = Editor::new(24, 80);
         editor.begin("$ ".into(), 2, &ctx);
@@ -278,7 +278,7 @@ fn comments_do_not_hold_complete_commands_in_continuation() {
         let action = event(&mut editor, &ctx, EditorEvent::Key(KeyEvent::key(Key::Enter)));
         assert!(matches!(&action, EditorAction::Submit(line) if line == input), "{input:?} was not submitted");
     }
-    for input in ["echo a#'b", "echo 'a # b", "echo a |", "echo a && # done", "echo a \\"] {
+    for input in ["echo a#'b", "echo 'a # b", "echo a |", "echo a && # done", "echo a \\", "cat <<EOF", "cat <<EOF\nrm -rf x\n EOF", "cat <<-EOF\n\tdon't", "cat <<A <<B\nA", "cat <<EOF\nEOF\necho 'b", "cat <<EOF |\na\nEOF"] {
         let mut editor = Editor::new(24, 80);
         editor.begin("$ ".into(), 2, &ctx);
         event(&mut editor, &ctx, EditorEvent::Paste(input));

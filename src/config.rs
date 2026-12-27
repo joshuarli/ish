@@ -1,4 +1,4 @@
-use crate::alias::AliasMap;
+use crate::alias::{AliasMap, AliasRequest};
 use crate::report;
 use epsh::ast::Word;
 use epsh::lexer::{Lexer, Token};
@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 
 /// Load config from the given path, or the default config path.
-/// Supports: `set VAR "value"` and `alias name cmd [args...]`.
+/// Supports: `set VAR "value"` and `alias name cmd [args...]`, also written `alias name=cmd`.
 /// Reports every bad line and keeps processing the rest.
 pub fn load(aliases: &mut AliasMap, epsh: &mut epsh::eval::Shell, path_override: Option<&OsStr>) {
     load_with_home(
@@ -156,24 +156,16 @@ fn parse_set(rest: &str, lineno: usize, path: &std::path::Path, epsh: &mut epsh:
 }
 
 fn parse_alias(rest: &str, lineno: usize, path: &std::path::Path, aliases: &mut AliasMap) {
-    let mut words = crate::alias::lex_words(rest);
-
-    if words.is_empty() {
-        report!("ish: {}:{}: alias: missing name", path.display(), lineno);
-        return;
-    }
-
-    let name = words.remove(0);
-    if words.is_empty() {
-        report!(
-            "ish: {}:{}: alias: missing expansion for '{name}'",
-            path.display(),
-            lineno,
-        );
-        return;
-    }
-
-    aliases.set(name, words);
+    let error = match crate::alias::parse_alias(rest) {
+        Ok(AliasRequest::Define { name, expansion }) => {
+            aliases.set(name, expansion);
+            return;
+        }
+        Ok(AliasRequest::Show(name)) => format!("missing expansion for '{name}'"),
+        Ok(AliasRequest::List) => "missing name".to_owned(),
+        Err(error) => error,
+    };
+    report!("ish: {}:{lineno}: alias: {error}", path.display());
 }
 
 fn config_path_for_home(home: Option<&OsStr>) -> PathBuf {

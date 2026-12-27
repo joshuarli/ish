@@ -5,6 +5,7 @@ use crate::input::{Key, KeyEvent};
 use crate::line::LineBuffer;
 use crate::mode::{CompletionMode, DirPicker, HistorySearch, Mode};
 use crate::term::TermWriter;
+use epsh::scan::{LexemeKind, Operator};
 use crate::{arg_complete, builtin, complete, diagnostics, highlight, history, path, render};
 use std::path::Path;
 
@@ -1771,8 +1772,59 @@ fn render_dir_picker_mode(
 }
 
 
+/// `input` without the bodies of its here-documents, whose quotes and operators mean nothing, or `None`
+/// while one still waits for its delimiter.
+fn without_heredoc_bodies(input: &str) -> Option<std::borrow::Cow<'_, str>> {
+    if !input.contains("<<") {
+        return Some(input.into());
+    }
+    let mut code = String::with_capacity(input.len());
+    let mut lines = input.split_inclusive('\n');
+    let mut read = 0;
+    while let Some(line) = lines.next() {
+        code.push_str(line);
+        if line.ends_with("\\\n") {
+            continue;
+        }
+        for (delimiter, strip_tabs) in heredocs(&code).into_iter().skip(read) {
+            read += 1;
+            loop {
+                let line = lines.next()?;
+                let line = line.strip_suffix('\n').unwrap_or(line);
+                let line = if strip_tabs { line.trim_start_matches('\t') } else { line };
+                if line == delimiter {
+                    break;
+                }
+            }
+        }
+    }
+    Some(code.into())
+}
+
+/// The delimiters of the here-documents in `code`, and whether each strips tabs. None while a quote or
+/// substitution is open, since the command line goes on then and no body has started.
+fn heredocs(code: &str) -> Vec<(String, bool)> {
+    let mut found = Vec::new();
+    let mut strip_tabs = None;
+    for lexeme in epsh::scan::Scanner::new(code) {
+        let Ok(lexeme) = lexeme else {
+            return Vec::new();
+        };
+        match (lexeme.kind, strip_tabs.take()) {
+            (LexemeKind::Operator(Operator::DLess), _) => strip_tabs = Some(false),
+            (LexemeKind::Operator(Operator::DLessDash), _) => strip_tabs = Some(true),
+            (LexemeKind::Word(_), Some(strip)) => found.push((crate::alias::unquote(&code[lexeme.start..lexeme.end]), strip)),
+            _ => {}
+        }
+    }
+    found
+}
+
 fn needs_continuation(input: &str) -> bool {
-    let bytes = input.as_bytes();
+    let Some(code) = without_heredoc_bodies(input) else {
+        return true;
+    };
+    let bytes = code.as_bytes();
     let mut in_single = false;
     let mut in_double = false;
     let mut escape = false;

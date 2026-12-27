@@ -137,7 +137,7 @@ impl Builtin {
 }
 
 const ALIAS_HELP: &str =
-    "Usage: {name} [NAME [COMMAND...]]\nDefine an alias, or list aliases when NAME is omitted.";
+    "Usage: {name} [NAME [COMMAND...]]\n       {name} NAME=COMMAND\nDefine an alias, or list aliases when NAME is omitted.";
 const CHANGE_DIRECTORY_HELP: &str =
     "Usage: {name} [DIRECTORY]\nChange the current directory. No argument goes to HOME; `-` returns to the previous directory.";
 const COPY_SCROLLBACK_HELP: &str =
@@ -163,7 +163,7 @@ const FDU_HELP: &str =
 const RMRF_HELP: &str =
     "Usage: {name} [--] PATH...\nPermanently remove each PATH, including directory trees. Missing paths are ignored.";
 const LOCATE_HELP: &str =
-    "Usage: {name} NAME\nLocate a command through aliases, builtins, functions, or PATH.";
+    "Usage: {name} NAME...\nLocate commands through aliases, builtins, functions, or PATH.";
 const JUMP_HELP: &str =
     "Usage: {name} [QUERY]\nJump to the most frequently used directory matching QUERY. No query goes home.";
 
@@ -312,21 +312,30 @@ pub fn all_builtin_names() -> impl Iterator<Item = &'static str> {
     )
 }
 
-/// Locate a command through aliases, builtins, functions, or PATH.
+/// Locate each command through aliases, builtins, functions, or PATH. Status 1 when any is missing.
 /// `path_env` is `$PATH` from epsh's variable store — the source of truth.
-pub fn locate_command(
-    args: &[String],
+pub fn locate_commands(
+    names: &[String],
     aliases: &crate::alias::AliasMap,
     function_exists: impl Fn(&str) -> bool,
     path_env: &[u8],
 ) -> i32 {
-    if args.is_empty() {
+    if names.is_empty() {
         report!("ish: w: expected command name");
         return 1;
     }
+    names
+        .iter()
+        .map(|name| locate_command(name, aliases, &function_exists, path_env))
+        .fold(0, i32::max)
+}
 
-    let name = &args[0];
-
+fn locate_command(
+    name: &str,
+    aliases: &crate::alias::AliasMap,
+    function_exists: impl Fn(&str) -> bool,
+    path_env: &[u8],
+) -> i32 {
     let mut has_same_name_alias = false;
     if let Some(exp) = aliases.get(name) {
         println!("alias: {} {}", name, exp.join(" "));
