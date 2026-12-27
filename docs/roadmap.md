@@ -2,6 +2,23 @@
 
 This is the single plan for this repository's current and future work. When campaigns exist, they are sections below and their items interleave in **Sequence**.
 
+## Handoff, 2026-12-27: the fleet repair work stopped (owner direction)
+
+The owner stopped the agent-run repair work, and nothing is running. Three sets of fixes wait on branches, each on top of the one before, without a PR. Merging `fix/printf-numbers` brings in all three. A merge publishes nothing; releases are started by hand.
+
+1. `fix/everyday-1` `9b6acd0ac161aedcb93c78d440cac5d50fb15a57`: a failed redirection no longer ends the whole line, heredocs can be typed and pasted, quoted aliases work, and `which` takes several names.
+2. `fix/alias-once` `e2c3738a7dce7df19f8ae914ea76058b70d59290`: an alias that starts with its own name, such as `rg` for `rg -S`, adds its options once.
+3. `fix/printf-numbers` `3f1a9fc23deb68340a8be18a41f353f03378a26e`: `printf` takes numbers with precision, and `echo` takes joined flags such as `-ne`, as in other shells.
+
+Another agent read each set and ran nothing. All three merge cleanly with `master` at `cf95122`. The whole suite ran on Linux with the same few failures as before the change, all from the test machine (no IPv6, no `time` program). Not tested: a Mac, and clippy on the third set.
+
+Open choices for the owner:
+
+- Merge the three sets, or not now.
+- `{a,b}` and `$'\t'` are taken as plain text, unlike in bash. Nothing was changed there.
+
+Draft PR 95 belongs to other work.
+
 ## Sequence
 
 1. [ISH-97: lean fast deletion](#campaign-lean-fast-deletion-approved-2026-12-19): complete. Its merge to master starts the [XSH filesystem engine campaign](https://github.com/laputa-systems/xsh/blob/master/docs/roadmap.md#campaign-shared-filesystem-engine-approved-2026-12-19). Fast deletion is the browser default on macOS and Linux ext4.
