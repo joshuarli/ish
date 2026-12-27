@@ -3051,6 +3051,17 @@ fn alias_self_referencing_from_config() {
 }
 
 #[test]
+fn alias_self_referencing_runs_its_options_once() {
+    let sh = PtyShell::spawn();
+    sh.run_command("alias expr expr 1 +");
+    let typed = PtyShell::strip_ansi(&sh.run_command("expr 40"));
+    assert!(typed.contains("\n41"), "expected 1 + 40: {typed:?}");
+    // Up, then Enter: history holds the expanded line.
+    let again = PtyShell::strip_ansi(&sh.run_command("\x1b[A"));
+    assert!(again.contains("\n41"), "expected 1 + 40 from history: {again:?}");
+}
+
+#[test]
 fn alias_self_referencing_exec() {
     let sh = PtyShell::spawn();
     sh.run_command("alias myecho echo --verbose");

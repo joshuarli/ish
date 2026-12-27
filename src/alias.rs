@@ -40,7 +40,8 @@ impl AliasMap {
 
     /// Expand aliases in the command name at the start of a command line.
     /// Returns the expanded line, or the original if no alias matched.
-    /// Non-recursive: only the first word is checked.
+    /// Non-recursive: only the first word is checked. A line that already starts with the
+    /// expansion of an alias that begins with its own name stays as it is.
     pub fn expand_line<'a>(&self, line: &'a str) -> std::borrow::Cow<'a, str> {
         let trimmed = line.trim_start();
         let command_name = match trimmed.split_whitespace().next() {
@@ -51,6 +52,11 @@ impl AliasMap {
             let leading_ws = &line[..line.len() - trimmed.len()];
             let rest = &trimmed[command_name.len()..];
             let expanded = expansion.join(" ");
+            // The space after the name or an earlier run from history already put `fd --prune` in place of `fd`.
+            let already = trimmed.strip_prefix(expanded.as_str()).is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace));
+            if already {
+                return std::borrow::Cow::Borrowed(line);
+            }
             std::borrow::Cow::Owned(format!("{leading_ws}{expanded}{rest}"))
         } else {
             std::borrow::Cow::Borrowed(line)
@@ -200,6 +206,29 @@ mod tests {
         match parse_alias(rest) {
             Ok(AliasRequest::Define { name, expansion }) => (name, expansion),
             other => panic!("{rest}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_alias_that_starts_with_its_own_name_expands_once() {
+        let mut aliases = AliasMap::new();
+        for rest in ["fd fd --prune", "fdh fd --prune -H", "ls ls"] {
+            let (name, expansion) = define(rest);
+            aliases.set(name, expansion);
+        }
+        for (typed, runs) in [
+            ("fd x", "fd --prune x"),
+            ("fd --prune x", "fd --prune x"),
+            ("  fd --prune", "  fd --prune"),
+            ("! fd x", "! fd --prune x"),
+            ("! fd --prune x", "! fd --prune x"),
+            ("fd --prune-not x", "fd --prune --prune-not x"),
+            ("fdh x", "fd --prune -H x"),
+            ("ls x", "ls x"),
+        ] {
+            let once = expand_command_line(typed, &aliases).into_owned();
+            assert_eq!(once, runs, "{typed}");
+            assert_eq!(expand_command_line(&once, &aliases), once, "{typed} run again from history");
         }
     }
 
