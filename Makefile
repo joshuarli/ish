@@ -13,7 +13,7 @@ KACHE_BIN_DIR ?= $(patsubst %/,%,$(dir $(shell command -v kache)))
 KACHE_CACHE_DIR ?=
 KACHE_DOCKER_ARGS := $(if $(KACHE_BIN_DIR),-v "$(KACHE_BIN_DIR)/kache:/usr/local/bin/kache:ro" -v "$(KACHE_BIN_DIR)/kache-engine:/usr/local/bin/kache-engine:ro" -e RUSTC_WRAPPER=kache) $(if $(KACHE_CACHE_DIR),-v "$(KACHE_CACHE_DIR):/kache" -e KACHE_CACHE_DIR=/kache --tmpfs /kache-runtime -e KACHE_RUNTIME_DIR=/kache-runtime)
 
-.PHONY: build test test-epsh conformance verify verify-mutations verify-refinement check test-ci release verify-release bench bench-fs bench-syscalls rustybench install install-login-shell lint fix test-release
+.PHONY: build test test-epsh conformance verify verify-mutations verify-refinement check test-ci release verify-release bench bench-fs bench-syscalls rustybench install install-login-shell lint fix test-release release-portable verify-release-portable test-release-portable
 
 build:
 	$(call cargo,dev) build
@@ -71,6 +71,33 @@ release:
 	  -Z build-std=std \
 	  -Z build-std-features= \
 	  --target $(TARGET)
+
+release-portable:
+	@test "$(TARGET)" = "x86_64-unknown-linux-musl" || { echo 'release-portable: TARGET must be x86_64-unknown-linux-musl' >&2; exit 2; }
+	$(call cargo,release-portable) clean -p $(NAME) --profile dist --target $(TARGET)
+	$(call cargo,release-portable) build --profile dist -p $(NAME) \
+	  -Z build-std=std \
+	  -Z build-std-features= \
+	  --target $(TARGET)
+	mkdir -p "target/$(TARGET)/dist-portable"
+	cp "target/$(TARGET)/dist/$(NAME)" "target/$(TARGET)/dist-portable/$(NAME)"
+
+verify-release-portable:
+	@test "$(TARGET)" = "x86_64-unknown-linux-musl" || { echo 'verify-release-portable: TARGET must be x86_64-unknown-linux-musl' >&2; exit 2; }
+	@test -f "target/$(TARGET)/dist-portable/$(NAME)"
+	@command -v readelf >/dev/null || { echo 'readelf is required for release verification'; exit 1; }
+	@command -v objdump >/dev/null || { echo 'objdump is required for portable release verification'; exit 1; }
+	@file "target/$(TARGET)/dist-portable/$(NAME)" | grep -Eq 'static-pie linked|statically linked' || { echo 'portable release is not statically linked'; exit 1; }
+	@file "target/$(TARGET)/dist-portable/$(NAME)" | grep -q 'stripped' || { echo 'portable release is not stripped'; exit 1; }
+	@! readelf -l "target/$(TARGET)/dist-portable/$(NAME)" | grep -q INTERP || { echo 'portable release has a dynamic ELF interpreter'; exit 1; }
+	@! readelf -d "target/$(TARGET)/dist-portable/$(NAME)" | grep -q NEEDED || { echo 'portable release has dynamic dependencies'; exit 1; }
+	@! objdump -d "target/$(TARGET)/dist-portable/$(NAME)" | grep -qEw 'popcnt|lzcnt|tzcnt|pcmpestri|pcmpistri|crc32|movbe|aesenc|aesdec|pclmulqdq|bzhi|pdep|pext|mulx|adox|adcx|andn|rorx|sha1rnds4|sha256rnds2|vzeroupper|vzeroall' || { echo 'portable release uses instructions beyond baseline x86-64'; exit 1; }
+
+test-release-portable:
+	@test "$(TARGET)" = "x86_64-unknown-linux-musl" || { echo 'test-release-portable: TARGET must be x86_64-unknown-linux-musl' >&2; exit 2; }
+	@test -x "target/$(TARGET)/dist-portable/$(NAME)"
+	$(TEST_BINARY_ENV)="$(CURDIR)/target/$(TARGET)/dist-portable/$(NAME)" \
+	$(call cargo,test) test --quiet --release $(TEST_TARGETS)
 
 verify-release:
 	@test -f "target/$(TARGET)/dist/$(NAME)"

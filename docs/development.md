@@ -46,6 +46,15 @@ POSIX shell instead of `ish`; each Linux release also ships it as
 `epsh-<target>-static.tar.xz`, so embedders that need `sh -c COMMAND NAME ARG...`
 (for example `ulimit` wrappers) take it from the release rather than building it.
 
+`make release-portable TARGET=x86_64-unknown-linux-musl` additionally builds
+ish alone for baseline x86-64: `-C target-cpu=x86-64` for every crate and the
+rebuilt standard library, for processors older than x86-64-v2 such as a Core 2
+Duo. `make verify-release-portable` checks static linking and that no
+instruction beyond the baseline appears, and `make test-release-portable` runs
+the release tests against it. The release workflow builds it for x86_64 only
+and ships `ish-x86_64-unknown-linux-musl-portable-static.tar.xz` beside the
+standard archives. The standard builds are unchanged.
+
 Each archive holds the binary, `LICENSE`, `THIRD-PARTY-NOTICES.txt` and an SPDX SBOM.
 Stuff's [release bundle](https://github.com/laputa-systems/stuff/blob/main/docs/licensing.md#the-release-bundle)
 writes the last two and stops the release when a linked crate has no licence text.
