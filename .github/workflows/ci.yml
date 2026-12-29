@@ -37,7 +37,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: laputa-systems/action-macos-27-emulated@082dde4ab3f62d35249277b61745da6888182518
+      - id: macos27
+        uses: laputa-systems/action-macos-27-emulated@082dde4ab3f62d35249277b61745da6888182518
       - uses: actions/checkout@v7.0.1
         with:
           repository: laputa-systems/action-macos-27-emulated
@@ -70,6 +71,8 @@ jobs:
           cargo test --target aarch64-apple-darwin --no-run --workspace --lib --tests \
             --message-format=json > .work/cargo-artifacts.jsonl
       - name: Test in the emulated guest
+        env:
+          MACOS27: ${{ steps.macos27.outputs.launcher }}
         run: sh scripts/run-darwin-tests.sh .work/cargo-artifacts.jsonl
 
   linux-musl:
