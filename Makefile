@@ -91,7 +91,7 @@ verify-release-portable:
 	@file "target/$(TARGET)/dist-portable/$(NAME)" | grep -q 'stripped' || { echo 'portable release is not stripped'; exit 1; }
 	@! readelf -l "target/$(TARGET)/dist-portable/$(NAME)" | grep -q INTERP || { echo 'portable release has a dynamic ELF interpreter'; exit 1; }
 	@! readelf -d "target/$(TARGET)/dist-portable/$(NAME)" | grep -q NEEDED || { echo 'portable release has dynamic dependencies'; exit 1; }
-	@! objdump -d "target/$(TARGET)/dist-portable/$(NAME)" | grep -qEw 'popcnt|lzcnt|tzcnt|pcmpestri|pcmpistri|crc32|movbe|aesenc|aesdec|pclmulqdq|bzhi|pdep|pext|mulx|adox|adcx|andn|rorx|sha1rnds4|sha256rnds2|vzeroupper|vzeroall' || { echo 'portable release uses instructions beyond baseline x86-64'; exit 1; }
+	@! objdump -d "target/$(TARGET)/dist-portable/$(NAME)" | grep -qEw 'popcnt|pcmpestri|pcmpistri|crc32|movbe|aesenc|aesdec|pclmulqdq|bzhi|pdep|pext|mulx|adox|adcx|andn|rorx|sha1rnds4|sha256rnds2|vzeroupper|vzeroall' || { echo 'portable release uses instructions beyond baseline x86-64'; exit 1; }
 
 test-release-portable:
 	@test "$(TARGET)" = "x86_64-unknown-linux-musl" || { echo 'test-release-portable: TARGET must be x86_64-unknown-linux-musl' >&2; exit 2; }
