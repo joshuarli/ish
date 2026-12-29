@@ -61,6 +61,14 @@ fn assert_stdout_status(script: &str, expected_stdout: &str, expected_code: i32)
     assert_eq!(code, expected_code, "script: {script:?}\nstderr: {stderr}");
 }
 
+#[test]
+fn case_matches_named_character_classes() {
+    assert_output(
+        r#"uid=1000; case 'Uid: 1000 1000' in *Uid:[[:space:]]"$uid"[[:space:]]*) echo matched;; *) echo missed;; esac"#,
+        "matched\n",
+    );
+}
+
 mod builtins {
     use super::*;
 

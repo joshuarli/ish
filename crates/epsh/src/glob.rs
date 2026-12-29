@@ -195,6 +195,33 @@ fn read_bracket_char(pat: &[u32], pi: &mut usize) -> u32 {
     }
 }
 
+fn named_class(pat: &[u32], start: usize, value: u32) -> Option<(bool, usize)> {
+    if pat.get(start..start + 2)? != ['[' as u32, ':' as u32] {
+        return None;
+    }
+    let end = (start + 2..pat.len().saturating_sub(1))
+        .find(|&i| pat[i] == ':' as u32 && pat[i + 1] == ']' as u32)?;
+    let name = &pat[start + 2..end];
+    let byte = u8::try_from(value).ok();
+    let is = |class: &str| class.bytes().map(u32::from).eq(name.iter().copied());
+    let matched = match byte {
+        Some(c) if is("alnum") => c.is_ascii_alphanumeric(),
+        Some(c) if is("alpha") => c.is_ascii_alphabetic(),
+        Some(c) if is("blank") => c == b' ' || c == b'\t',
+        Some(c) if is("cntrl") => c.is_ascii_control(),
+        Some(c) if is("digit") => c.is_ascii_digit(),
+        Some(c) if is("graph") => c.is_ascii_graphic(),
+        Some(c) if is("lower") => c.is_ascii_lowercase(),
+        Some(c) if is("print") => c.is_ascii_graphic() || c == b' ',
+        Some(c) if is("punct") => c.is_ascii_punctuation(),
+        Some(c) if is("space") => c.is_ascii_whitespace() || c == 0x0b,
+        Some(c) if is("upper") => c.is_ascii_uppercase(),
+        Some(c) if is("xdigit") => c.is_ascii_hexdigit(),
+        _ => false,
+    };
+    Some((matched, end + 2))
+}
+
 fn fnmatch_inner(pat: &[u32], mut pi: usize, s: &[u32], mut si: usize) -> bool {
     while pi < pat.len() {
         match pat[pi] {
@@ -234,6 +261,12 @@ fn fnmatch_inner(pat: &[u32], mut pi: usize, s: &[u32], mut si: usize) -> bool {
                 while pi < pat.len() {
                     if pat[pi] == ']' as u32 && pi != bracket_start {
                         break;
+                    }
+
+                    if let Some((class_matched, next)) = named_class(pat, pi, s[si]) {
+                        matched |= class_matched;
+                        pi = next;
+                        continue;
                     }
 
                     let c1 = read_bracket_char(pat, &mut pi);
@@ -336,6 +369,25 @@ mod tests {
     fn fnmatch_bracket_negate() {
         assert!(!fnmatch("[!abc]", "a"));
         assert!(fnmatch("[!abc]", "d"));
+    }
+
+    #[test]
+    fn fnmatch_named_character_classes() {
+        for (name, yes, no) in [
+            ("alnum", '7', '!'), ("alpha", 'A', '7'), ("blank", '\t', '\n'),
+            ("cntrl", '\n', 'a'), ("digit", '7', 'a'), ("graph", '!', ' '),
+            ("lower", 'a', 'A'), ("print", ' ', '\n'), ("punct", '!', 'a'),
+            ("space", '\n', 'a'), ("upper", 'A', 'a'), ("xdigit", 'F', 'G'),
+        ] {
+            let pattern = format!("[[:{name}:]]");
+            assert!(fnmatch(&pattern, &yes.to_string()), "{pattern} {yes:?}");
+            assert!(!fnmatch(&pattern, &no.to_string()), "{pattern} {no:?}");
+        }
+        assert!(fnmatch("[![:digit:]]", "x"));
+        assert!(!fnmatch("[![:digit:]]", "5"));
+        assert!(fnmatch("[x[:digit:]z]", "5"));
+        assert!(fnmatch("[x[:digit:]z]", "z"));
+        assert!(fnmatch("[[:space:]]", "\u{b}"));
     }
 
     #[test]
