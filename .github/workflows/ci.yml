@@ -44,10 +44,8 @@ jobs:
           ref: 082dde4ab3f62d35249277b61745da6888182518
           path: .work/macos27-action
           persist-credentials: false
-      - name: Install Rust toolchain
-        run: |
-          rustup show active-toolchain
-          rustup target add aarch64-apple-darwin
+      - name: Install cross toolchain
+        run: sh .work/macos27-action/toolchain/setup_cross.sh
       - name: Lint
         run: |
           CARGO_BUILD_WARNINGS=deny cargo check --workspace --all-targets
