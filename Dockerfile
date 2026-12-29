@@ -108,6 +108,9 @@ case "$mode" in
     release-static)
         flags="$native $release -Ctarget-feature=+crt-static"
         ;;
+    release-portable)
+        flags="$native $release -Ctarget-feature=+crt-static -Ctarget-cpu=x86-64"
+        ;;
     *)
         echo "musl-cargo: unknown build mode: $mode" >&2
         exit 2

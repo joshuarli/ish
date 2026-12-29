@@ -66,7 +66,7 @@ jobs:
     needs: preflight
     if: needs.preflight.outputs.publish == 'true'
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     defaults:
@@ -158,6 +158,16 @@ jobs:
                   --libc "$(clang -print-file-name=libc.a)" --output dist \
                   "$package-${{ matrix.target }}-static=target/${{ matrix.target }}/dist/$package"
               done
+              if test "${{ matrix.target }}" = "x86_64-unknown-linux-musl"; then
+                make release-portable TARGET=${{ matrix.target }}
+                make verify-release-portable TARGET=${{ matrix.target }}
+                make test-release-portable TARGET=${{ matrix.target }}
+                sh .work/release-notices/scripts/release-bundle --repository joshuarli/ish \
+                  --revision "$GITHUB_SHA" --epoch "$RELEASE_EPOCH" \
+                  --package ish --target ${{ matrix.target }} --std-features "" \
+                  --libc "$(clang -print-file-name=libc.a)" --output dist \
+                  "ish-${{ matrix.target }}-portable-static=target/${{ matrix.target }}/dist-portable/ish"
+              fi
             '
       - uses: actions/upload-artifact@v7.0.2
         with:
@@ -231,8 +241,8 @@ jobs:
               exit 1
             fi
           done
-          if [[ "$X86_64_COUNT" -ne 2 || "$AARCH64_COUNT" -ne 2 ]]; then
-            printf 'Expected ish and epsh for each Linux architecture, found x86_64=%s aarch64=%s\n' "$X86_64_COUNT" "$AARCH64_COUNT" >&2
+          if [[ "$X86_64_COUNT" -ne 3 || "$AARCH64_COUNT" -ne 2 ]]; then
+            printf 'Expected ish (standard and portable) and epsh for x86_64 and ish and epsh for aarch64, found x86_64=%s aarch64=%s\n' "$X86_64_COUNT" "$AARCH64_COUNT" >&2
             exit 1
           fi
 
@@ -247,7 +257,7 @@ jobs:
           fi
           expected_mac='ish-aarch64-apple-darwin'
           expected_arm=$'epsh-aarch64-unknown-linux-musl-static\nish-aarch64-unknown-linux-musl-static'
-          expected_x86=$'epsh-x86_64-unknown-linux-musl-static\nish-x86_64-unknown-linux-musl-static'
+          expected_x86=$'epsh-x86_64-unknown-linux-musl-static\nish-x86_64-unknown-linux-musl-portable-static\nish-x86_64-unknown-linux-musl-static'
           for spec in \
             "$expected_mac:ish-aarch64-apple-darwin" \
             "$expected_arm:ish-aarch64-unknown-linux-musl" \
@@ -268,6 +278,7 @@ jobs:
             dist/ish-aarch64-unknown-linux-musl/ish-aarch64-unknown-linux-musl-static \
             dist/ish-aarch64-unknown-linux-musl/epsh-aarch64-unknown-linux-musl-static \
             dist/ish-x86_64-unknown-linux-musl/ish-x86_64-unknown-linux-musl-static \
+            dist/ish-x86_64-unknown-linux-musl/ish-x86_64-unknown-linux-musl-portable-static \
             dist/ish-x86_64-unknown-linux-musl/epsh-x86_64-unknown-linux-musl-static; do
             name=$(basename "$bundle")
             chmod +x "$bundle/$name"

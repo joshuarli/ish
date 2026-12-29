@@ -19,6 +19,12 @@ Open choices for the owner:
 
 Draft PR 95 belongs to other work.
 
+## Campaign: portable ish for pre-v3 x86-64 (2026-12-29)
+
+**Goal.** Every release ships a baseline-x86-64 ish for Penryn-class hosts (ThinkPad X200) beside the standard x86_64 build, built opt-in with `-C target-cpu=x86-64` for the full closure including the rebuilt standard library. The standard builds do not change.
+
+**Status.** `feat/ish-portable-release` adds `make release-portable|verify-release-portable|test-release-portable`, the musl-cargo `release-portable` mode, and the `ish-x86_64-unknown-linux-musl-portable-static` release asset. Qualification: instruction scan, QEMU Penryn execution, and the release tests against the portable binary.
+
 ## Sequence
 
 1. [ISH-97: lean fast deletion](#campaign-lean-fast-deletion-approved-2026-12-19): complete. Its merge to master starts the [XSH filesystem engine campaign](https://github.com/laputa-systems/xsh/blob/master/docs/roadmap.md#campaign-shared-filesystem-engine-approved-2026-12-19). Fast deletion is the browser default on macOS and Linux ext4.
