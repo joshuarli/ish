@@ -210,6 +210,8 @@ after the command that was running when the signal arrived; only the `wait`
 builtin returns early. A subshell takes the default action for every signal its
 parent trapped, until it sets a trap of its own. The
 ~user form of tilde expansion remains literal; a leading ~ expands from HOME.
+Named bracket character classes use the ASCII members of the POSIX C locale;
+they do not change with the environment's locale.
 
 For help, see the [project repository](https://github.com/joshuarli/ish) or
 report an issue in its [issue tracker](https://github.com/joshuarli/ish/issues).
