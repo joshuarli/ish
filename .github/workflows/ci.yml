@@ -45,7 +45,13 @@ jobs:
           path: .work/macos27-action
           persist-credentials: false
       - name: Install cross toolchain
-        run: sh .work/macos27-action/toolchain/setup_cross.sh
+        run: |
+          sh .work/macos27-action/toolchain/verify_zig.sh aarch64-linux "${RUNNER_TEMP}/zig"
+          zig_dir=$(ls -d "${RUNNER_TEMP}"/zig/zig-aarch64-linux-* | head -1)
+          echo "$zig_dir" >> "$GITHUB_PATH"
+          export PATH="$zig_dir:$PATH"
+          zig version
+          rustup target add aarch64-apple-darwin --toolchain nightly-2026-11-09
       - name: Lint
         run: |
           CARGO_BUILD_WARNINGS=deny cargo check --workspace --all-targets
