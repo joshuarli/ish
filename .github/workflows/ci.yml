@@ -51,6 +51,10 @@ jobs:
           echo "$zig_dir" >> "$GITHUB_PATH"
           export PATH="$zig_dir:$PATH"
           zig version
+          if ! rustup toolchain uninstall nightly-2026-11-09; then
+            rm -rf "$HOME/.rustup/toolchains/nightly-2026-11-09-aarch64-unknown-linux-gnu"
+          fi
+          rustup toolchain install nightly-2026-11-09 --profile minimal --component rust-src
           rustup target add aarch64-apple-darwin --toolchain nightly-2026-11-09
       - name: Lint
         run: |
