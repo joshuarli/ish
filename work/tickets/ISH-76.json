@@ -1,13 +1,1 @@
-{
-  "kind": "ticket",
-  "version": 2,
-  "ref": {
-    "repo": "joshuarli/ish",
-    "id": "ISH-76"
-  },
-  "title": "Selective history privacy and execution metadata",
-  "priority": "P4",
-  "state": "open",
-  "problem": "Status: Won't do. The owner declined leading-space exclusion, selective cross-shell deletion, compaction/delete records, and versioned execution metadata. The current `~/.local/share/ish/history.log` is a checksummed binary journal, not editable line-oriented text; use `history` to inspect it and `history reset` to clear it. Effort has not been estimated; S is provisional. Where: `~/.local/share/ish/history.log`.",
-  "recommendation": "Preserve the owner decision."
-}
+{"kind":"ticket","priority":"P4","problem":"Status: Won't do. The owner declined leading-space exclusion, selective cross-shell deletion, compaction/delete records, and versioned execution metadata. The current `~/.local/share/ish/history.log` is a checksummed binary journal, not editable line-oriented text; use `history` to inspect it and `history reset` to clear it. Effort has not been estimated; S is provisional. Where: `~/.local/share/ish/history.log`.","recommendation":"Preserve the owner decision.","ref":{"id":"ISH-76","repo":"joshuarli/ish"},"resolution":"cancelled","state":"closed","title":"Selective history privacy and execution metadata","version":2}
