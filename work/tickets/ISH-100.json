@@ -1,0 +1,22 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/ish",
+    "id": "ISH-100"
+  },
+  "title": "Settle brace expansion and $'\\t' quoting",
+  "priority": "P4",
+  "state": "open",
+  "problem": "ish takes {a,b} and $'\\t' as plain text. bash expands both, so a pasted bash command can behave differently without an error.",
+  "recommendation": "Leave both as they are until a real command needs them. xshi is the planned successor.",
+  "done_when": [
+    "The owner's choice is documented, and a test fixes the behavior."
+  ],
+  "scope": [
+    "docs/roadmap.md"
+  ],
+  "decision_ids": [
+    "ISH-100/bash-quoting"
+  ]
+}
