@@ -75,7 +75,7 @@ cancellation, or transfer contracts were made. The new core regression
 checks that malformed ancestor accounting is rejected before any index
 state or totals change.
 
-[ISH-96](../../TODO.md#ish-96--p1--reduce-interactive-deletion-journal-write-amplification)
+[ISH-96](../../work/tickets/ISH-96.json)
 owns the remaining work: prototype a bounded grouped journal with
 equivalent safety and recovery invariants, and measure independent
 APFS baselines on Apple Silicon. Include deep/hardlink/exclusion fixtures,

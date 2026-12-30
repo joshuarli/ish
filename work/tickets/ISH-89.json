@@ -1,0 +1,16 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/ish",
+    "id": "ISH-89"
+  },
+  "title": "Nested denv sessions lose project restoration provenance",
+  "priority": "P4",
+  "state": "open",
+  "problem": "`init` replaces the inherited record ID, then the inherited `__DENV_STATE` can satisfy the refresh fast path without an active restoration record. A real-API probe approves `.env` changing a value from `baseline` to `project`, starts a child shell with the parent's exported environment, then leaves the project. The child retains `project` while clearing `__DENV_DIR`; the original shell restores `baseline`. The state/provenance mismatch is demonstrated; nested-shell inheritance semantics are not settled by the existing accepted RFCs. Status: Won't do for now (deferred). Reason: Denv-related work is deferred for now. Nested-shell inheritance semantics are unsettled and do not warrant a design decision at present. Do not reopen denv introspection or history-privacy features. Revisit only with a fresh owner decision. Effort has not been estimated; M is provisional. Where: `src/denv.rs:143`, `src/denv.rs:227`, `src/denv.rs:272`, `src/denv.rs:323`, `src/denv.rs:394`, `src/denv.rs:462`.",
+  "recommendation": "Revisit only with a fresh owner decision on nested-shell inheritance semantics; do not reopen denv introspection or history-privacy features. Design: [Nested denv restoration](docs/rfc/ISH-89-nested-denv-restoration.md).",
+  "scope": [
+    "src/denv.rs"
+  ]
+}
