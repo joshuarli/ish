@@ -100,7 +100,7 @@ input remains queued across full queues and pauses. After child exit, the tail
 returns to the next prompt; after suspension it stays with the job.
 
 Termination during external waits and fatal cleanup during descriptor replacement
-have demonstrated gaps tracked in [TODO](../TODO.md). Prompt-only signal tests
+have demonstrated gaps tracked in [work/tickets](../work/tickets). Prompt-only signal tests
 do not establish the command-running behavior.
 
 ## Terminal integration
@@ -242,7 +242,7 @@ and directories, with no evaluator. Typed events/actions separate editing from
 terminal polling, execution, persistence, and job effects in the binary.
 Rendering writes to a caller-selected sink without flushing; resize takes
 measured dimensions. Relative completion uses borrowed cwd without host `chdir`.
-The current partial-path budget and edit-transition gaps are in [TODO](../TODO.md).
+The current partial-path budget and edit-transition gaps are in [work/tickets](../work/tickets).
 
 ## Accepted boundary decisions
 
@@ -255,7 +255,7 @@ Retain the accepted RFCs as this repository requires: [builtin policy](rfc/ISH-2
 [input-tail ownership](rfc/ISH-62-capture-input-tail.md),
 [login-shell command mode](rfc/ISH-63-login-shell-command.md),
 [in-process command mode](rfc/ISH-93-in-process-command-mode.md), and
-[release delivery](rfc/ISH-42-release-delivery.md). [TODO](../TODO.md) holds remaining
+[release delivery](rfc/ISH-42-release-delivery.md). [work/tickets](../work/tickets) holds remaining
 implementation and native acceptance work, including privileged macOS ownership.
 
 ## Semantic verification

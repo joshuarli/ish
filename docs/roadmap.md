@@ -28,7 +28,7 @@ Draft PR 95 belongs to other work.
 ## Sequence
 
 1. [ISH-97: lean fast deletion](#campaign-lean-fast-deletion-approved-2026-12-19): complete. Its merge to master starts the [XSH filesystem engine campaign](https://github.com/laputa-systems/xsh/blob/master/docs/roadmap.md#campaign-shared-filesystem-engine-approved-2026-12-19). Fast deletion is the browser default on macOS and Linux ext4.
-2. [ISH-96: fdu deletion](../TODO.md#ish-96--p1--reduce-interactive-deletion-journal-write-amplification): the fast macOS default beat native rm on paired wall time in two busy-host [Apple Silicon sweeps](fdu-apfs-handoff.md#fast-default-result-2026-12-19) but used more CPU. The owner promoted it on that evidence on 2026-12-19. Guarded capture, still the default on Linux filesystems other than ext4, remains slower than native rm. Guarded throughput is deprioritized: keep its guarantees and spend no further effort on parity.
+2. [ISH-96: fdu deletion](../work/tickets/ISH-96.json): the fast macOS default beat native rm on paired wall time in two busy-host [Apple Silicon sweeps](fdu-apfs-handoff.md#fast-default-result-2026-12-19) but used more CPU. The owner promoted it on that evidence on 2026-12-19. Guarded capture, still the default on Linux filesystems other than ext4, remains slower than native rm. Guarded throughput is deprioritized: keep its guarantees and spend no further effort on parity.
 
 The [ISH-32 exception](rfc/ISH-32-capture-and-retire.md#decision) applies only to the browser on macOS and Linux ext4. Do not extend it without another owner decision.
 
@@ -42,3 +42,11 @@ The [ISH-32 exception](rfc/ISH-32-capture-and-retire.md#decision) applies only t
 - **Linux.** On ext4 the same walker takes 1.6–18× as long as rm with parent syncs and 0.51–0.73× without them. The owner accepted non-durable unlink for fast deletion on Linux on 2026-12-19, and the engine no longer syncs there. A native ext4 host confirmed it: 0.47–0.60× the wall time of rm at 0.99–1.18× its CPU. The owner then made fast deletion the Linux browser default on ext4. Other filesystems stay guarded until a native measurement supports them.
 
 **Direction after this campaign.** The owner prefers one filesystem engine in XSH, with `xshi` as the eventual successor to ish. ish is the donor and behavior reference until `xshi` qualifies. This does not authorize retiring ish.
+
+## Constraints on interactive work
+
+- Keep completion, listing and Git inspection in-process. Reuse epsh syntax information; editor inspection must not run substitutions or add another parser or AST.
+- Terminal integration owns output navigation, search and selection. The PTY relay stays for terminal handling and suspended jobs. Do not bring back the removed `?` debugging command.
+- Do not add `denv status`, `denv diff` or other denv introspection.
+- Keep matched-workload performance evidence for interactive changes: prompt and completion latency, allocations, release size and resource behavior. Never trade away execution, byte-preservation or durability guarantees.
+- Keep native-terminal evidence separate from model proofs and deterministic PTY checks.

@@ -304,4 +304,4 @@ The retirement phase and per-entry journal/capture/unlink path are the likely
 cost center; this run did not include a syscall profile. The older before/after
 matrix predates this durable journal protocol, so its faster cross-flat samples
 are not a matched baseline. No speedup claim follows from this run. The result
-is a reproducible performance concern recorded as ISH-60 in [TODO](../../TODO.md).
+is a reproducible performance concern recorded as ISH-60 in [work/tickets](../../work/tickets).

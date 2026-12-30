@@ -1,0 +1,13 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/ish",
+    "id": "ISH-60"
+  },
+  "title": "Journaled retirement makes large flat EXDEV moves take minutes",
+  "priority": "P4",
+  "state": "open",
+  "problem": "Status: Dropped. A parked candidate exists but timing proof requires quiet-host, interleaved baseline/candidate measurement (weeks-scale effort). Not worth pursuing now. Where: Large flat EXDEV moves.",
+  "recommendation": "Preserve the decision to drop this work."
+}
