@@ -7,7 +7,8 @@
   },
   "title": "Journaled retirement makes large flat EXDEV moves take minutes",
   "priority": "P4",
-  "state": "open",
-  "problem": "Status: Dropped. A parked candidate exists but timing proof requires quiet-host, interleaved baseline/candidate measurement (weeks-scale effort). Not worth pursuing now. Where: Large flat EXDEV moves.",
-  "recommendation": "Preserve the decision to drop this work."
+  "state": "closed",
+  "problem": "A parked candidate exists. Proving it faster needs interleaved baseline and candidate measurement on a quiet host, about weeks of effort. The work was dropped as not worth that. Where: large flat EXDEV moves.",
+  "recommendation": "Reopen only if a real workload hits this.",
+  "resolution": "cancelled"
 }
