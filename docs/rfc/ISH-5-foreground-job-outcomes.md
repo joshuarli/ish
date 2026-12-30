@@ -11,7 +11,7 @@ compatibility adapters. epsh owns child tracking, waits and cleanup; ish owns
 the prompt, saved terminal modes, output capture and one suspended-job slot.
 Resuming a job never resumes the remainder of its original command list.
 
-This remains the implementation contract for ISH-5 in [TODO](../../TODO.md).
+This remains the implementation contract for ISH-5, which is closed.
 The shipped API and process ownership are described in epsh's process model.
 
 ## Why
