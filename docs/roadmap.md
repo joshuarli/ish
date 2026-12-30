@@ -15,7 +15,7 @@ Another agent read each set and ran nothing. All three merge cleanly with `maste
 Open choices for the owner:
 
 - Merge the three sets, or not now.
-- `{a,b}` and `$'\t'` are taken as plain text, unlike in bash. Nothing was changed there.
+- `{a,b}` and `$'\t'` are taken as plain text, unlike in bash. Nothing was changed there — decision:ISH-100/bash-quoting.
 
 Draft PR 95 belongs to other work.
 
