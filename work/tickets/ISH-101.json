@@ -1,0 +1,22 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/ish",
+    "id": "ISH-101"
+  },
+  "title": "Let standalone epsh run an Autoconf configure script",
+  "priority": "P2",
+  "state": "open",
+  "problem": "epsh applies ish's interactive meaning of set everywhere. set X a b exports X instead of setting the positional parameters to X, a and b, so a configure script that runs set dummy tool and then reads $2 fails. Laputa's make and gzip recipes went back to /bin/sh because of this on 2027-01-02.",
+  "recommendation": "Keep the set NAME value form for the interactive ish prompt and its config file, as ISH-24 decides. Give the epsh executable and scripts the POSIX meaning. Then try the configure scripts of GNU make 4.4.1 and gzip 1.15 and fix what they hit next.",
+  "done_when": [
+    "A script run by epsh sees the POSIX positional parameters after set X a b, set -- a b and set --, and the interactive prompt keeps its current behavior, each with a test.",
+    "epsh runs the configure scripts of GNU make 4.4.1 and gzip 1.15 to completion, and make then builds."
+  ],
+  "scope": [
+    "crates/epsh/src",
+    "crates/epsh/tests",
+    "docs/rfc/ISH-24-builtin-allowlist.md"
+  ]
+}
