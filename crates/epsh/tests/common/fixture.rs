@@ -16,6 +16,13 @@ pub fn compile(directory: &Path, name: &str) -> PathBuf {
         let mut linker_option = OsString::from("linker=");
         linker_option.push(linker);
         command.arg("-C").arg(linker_option);
+    } else if cfg!(target_os = "macos") {
+        // Cargo's linker settings in .cargo/config.toml don't reach a direct rustc call.
+        command.args([
+            "-Clinker=rust-lld",
+            "-Clinker-flavor=ld64.lld",
+            "-Clink-args=-platform_version macos 11.0 26.0",
+        ]);
     }
     let executable = directory.join(name);
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
