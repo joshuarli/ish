@@ -1562,7 +1562,7 @@ fn empty_command_substitution() -> Command {
 }
 
 fn is_command_start(tok: &Token) -> bool {
-    matches!(
+    tok.is_redir() || matches!(
         tok,
         Token::Word(_, _)
             | Token::Assignment { .. }

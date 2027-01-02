@@ -19,6 +19,29 @@ fn saved_copies_do_not_make_closed_target_descriptors_look_open() {
     assert!(output.stdout.is_empty());
 }
 
+#[test]
+fn a_later_command_in_a_compound_list_may_start_with_a_redirection() {
+    for script in [
+        "if false; then :; else :\n>\"$1\"; fi",
+        "if true; then :; >\"$1\"; fi",
+        "{ : &\n>\"$1\"; }",
+        "for x in 1; do :\n</dev/null cat >\"$1\"\ndone",
+        "f() {\n:\n>>\"$1\"\n}\nf \"$1\"",
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("created");
+        let output = Command::new(env!("CARGO_BIN_EXE_epsh"))
+            .args(["-c", script, "epsh"])
+            .arg(&target)
+            .output()
+            .unwrap();
+
+        assert!(output.status.success(), "{script:?}: {}", String::from_utf8_lossy(&output.stderr));
+        assert!(output.stderr.is_empty(), "{script:?}");
+        assert!(target.exists(), "{script:?} did not open its target");
+    }
+}
+
 fn is_open(fd: i32) -> bool {
     // SAFETY: fcntl only reads the status flags of the specified descriptor.
     (unsafe { libc::fcntl(fd, libc::F_GETFD) }) != -1
